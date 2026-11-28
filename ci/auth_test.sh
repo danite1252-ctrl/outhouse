@@ -18,6 +18,7 @@ MAIL_DIR=${MAIL_DIR:-/tmp/outhouse-mail}
 SERVER_BIN=${SERVER_BIN:-./target/debug/outhouse-server}
 AB=/tmp/auth-body
 RUN=${AUTH_RUN:-$(date +%s | tail -c 6)}
+RUN=$((10#$RUN)) # a leading 0 would make bash read it as octal ("05619" fails)
 astep() { echo "== auth: $*"; }
 
 # areq METHOD PATH [JSON] [TOKEN] [X-Forwarded-For] [extra curl args...] -> HTTP status (body in $AB)

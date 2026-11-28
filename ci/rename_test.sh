@@ -19,6 +19,7 @@ BASE=${BASE:-http://127.0.0.1:8080}
 MAIL_DIR=${MAIL_DIR:-/tmp/outhouse-mail}
 SB=/tmp/rename-body
 RUN=${RENAME_RUN:-$(date +%s | tail -c 6)}
+RUN=$((10#$RUN)) # a leading 0 would make bash read it as octal ("05619" fails)
 rstep() { echo "== rename: $*"; }
 
 # sreq METHOD PATH [JSON] [TOKEN] [XFF] -> HTTP status (body in $SB)

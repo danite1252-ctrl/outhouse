@@ -13,6 +13,7 @@ trap 'echo "Loot import test failed at line $LINENO"' ERR
 
 BASE=${BASE:-http://127.0.0.1:8080}
 RUN=${LOOT_RUN:-$(date +%s | tail -c 6)}
+RUN=$((10#$RUN)) # a leading 0 would make bash read it as octal ("05619" fails)
 LB=/tmp/loot-import-body
 SAMPLE=$(cat "$(dirname "$0")/gargul-sample.csv")
 lstep() { echo "== loot import: $*"; }

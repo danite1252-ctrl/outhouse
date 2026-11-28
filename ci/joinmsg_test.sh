@@ -9,6 +9,7 @@ trap 'echo "Join messages test failed at line $LINENO"' ERR
 
 BASE=${BASE:-http://127.0.0.1:8080}
 RUN=${JOINMSG_RUN:-$(date +%s | tail -c 6)}
+RUN=$((10#$RUN)) # a leading 0 would make bash read it as octal ("05619" fails)
 JB=/tmp/joinmsg-body
 jstep() { echo "== join messages: $*"; }
 
