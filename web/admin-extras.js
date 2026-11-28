@@ -90,6 +90,13 @@ function fmtUptime(seconds) {
   return `${m} min`;
 }
 
+// Remote pictures and videos come through the server (media_proxy.rs): its
+// cache and what it did since the server started, in one line.
+function mediaProxyLine(m) {
+  return `${m.cache_files} cached · ${fmtSize(m.cache_bytes)} of ${fmtSize(m.cache_limit_bytes)} · ` +
+    `${m.hits} served from cache, ${m.fetched} fetched (${fmtSize(m.fetched_bytes)}), ${m.refused} refused, ${m.failed} failed since start`;
+}
+
 async function drawServerStatus(main) {
   const s = await tryApi("GET", "/api/safety/server-status").catch(() => null);
   if (!s) return;
@@ -113,7 +120,8 @@ async function drawServerStatus(main) {
       item("Last backup", backupLine[1], backupLine[0]),
       item("Online now", `${s.online_users} ${s.online_users === 1 ? "person" : "people"} (whole server)`),
       item("Push notifications", s.push_enabled ? "Available" : "Off"),
-      item("Voice", s.voice_configured ? "Set up" : "Not set up", s.voice_configured ? "" : "warn")),
+      item("Voice", s.voice_configured ? "Set up" : "Not set up", s.voice_configured ? "" : "warn"),
+      s.media_proxy ? item("Media proxy", mediaProxyLine(s.media_proxy)) : null),
     el("p", { class: "muted small", style: "margin:0" }, "This is the whole Outhouse server (every outhouse on it). Uptime alerts and off-site backups are set up on the server with deploy/setup.sh; see deploy/README.md."),
     el("div", {}, el("button", { class: "ghost", onclick: () => { main.replaceChildren(); drawServerStatus(main); } }, "Refresh")));
 }

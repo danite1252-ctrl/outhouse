@@ -347,6 +347,8 @@ pub async fn send_ephemeral(st: &AppState, post: EphemeralPost) -> AppResult<Mes
         sticker: None,
         forward: None,
     };
+    let mut message = message;
+    crate::media_proxy::message_for_client(&mut message);
     {
         let mut store = ephemerals().lock().expect("ephemeral lock");
         store.retain(|_, e| e.created.elapsed() < EPHEMERAL_TTL);
@@ -385,6 +387,9 @@ pub fn update_ephemeral(
         }
         if let Some(list) = embeds {
             e.message.embeds = list.iter().map(crate::security::clean_embed).collect();
+            for embed in &mut e.message.embeds {
+                crate::media_proxy::embed_for_client(embed);
+            }
         }
         if let Some(c) = components {
             e.message.components = c;

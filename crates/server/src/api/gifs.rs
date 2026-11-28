@@ -1,6 +1,9 @@
 //! GIF search, proxied through the server so the API key stays secret.
 //!
-//! Uses Giphy (set GIPHY_API_KEY in .env; free keys at developers.giphy.com).
+//! Uses Giphy (set GIPHY_API_KEY in .env; free keys at developers.giphy.com;
+//! GIPHY_API_URL points somewhere else, e.g. a test stand-in). The browser
+//! never talks to GIPHY: searches go through here and the pictures through
+//! the media proxy (media_proxy.rs).
 //! Google shut down the Tenor API in June 2026. Klipy is another option
 //! that can be added behind the same endpoints.
 
@@ -134,19 +137,21 @@ pub async fn search(
         .expect("gif cache lock")
         .get(&q, Instant::now());
     if let Some(hit) = cached {
-        return Ok(Json(hit));
+        return Ok(Json(for_client(hit)));
     }
     let request = if q.is_empty() {
         st.http
-            .get("https://api.giphy.com/v1/gifs/trending")
+            .get(format!("{}/v1/gifs/trending", st.config.giphy_api_url))
             .query(&[("api_key", key), ("limit", "24"), ("rating", "pg-13")])
     } else {
-        st.http.get("https://api.giphy.com/v1/gifs/search").query(&[
-            ("api_key", key),
-            ("q", q.as_str()),
-            ("limit", "24"),
-            ("rating", "pg-13"),
-        ])
+        st.http
+            .get(format!("{}/v1/gifs/search", st.config.giphy_api_url))
+            .query(&[
+                ("api_key", key),
+                ("q", q.as_str()),
+                ("limit", "24"),
+                ("rating", "pg-13"),
+            ])
     };
     let response = request
         .send()
@@ -167,7 +172,19 @@ pub async fn search(
         .lock()
         .expect("gif cache lock")
         .put(q, gifs.clone(), Instant::now());
-    Ok(Json(gifs))
+    Ok(Json(for_client(gifs)))
+}
+
+/// The picker's previews through the media proxy, so the browser never
+/// contacts GIPHY (`url`, the GIF that gets posted, stays GIPHY's address: it
+/// becomes the message's link, whose preview is proxied too).
+fn for_client(gifs: Vec<Gif>) -> Vec<Gif> {
+    gifs.into_iter()
+        .filter_map(|mut g| {
+            g.preview_url = crate::media_proxy::proxied(&g.preview_url)?;
+            Some(g)
+        })
+        .collect()
 }
 
 #[cfg(test)]

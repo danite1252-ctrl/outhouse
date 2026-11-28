@@ -40,6 +40,9 @@ services:
       # Outhouse itself talks to LiveKit's API (server mute, disconnect) on this machine.
       LIVEKIT_API_URL: http://host.docker.internal:7880
       GIPHY_API_KEY: ${GIPHY_API_KEY:-}
+      # The media proxy's disk cache (UPLOAD_DIR/.media-cache; not backed up).
+      MEDIA_PROXY_CACHE_MB: ${MEDIA_PROXY_CACHE_MB:-2048}
+      MEDIA_PROXY_MAX_AGE_DAYS: ${MEDIA_PROXY_MAX_AGE_DAYS:-30}
       # Who can make accounts: open (default), invite or closed. See README "Security checks".
       REGISTRATION: ${REGISTRATION:-open}
       # Proxies whose X-Forwarded-For is believed (blank = this machine, LAN and Docker networks).

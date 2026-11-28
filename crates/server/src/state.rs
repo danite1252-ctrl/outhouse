@@ -32,6 +32,8 @@ pub struct Dispatch {
 pub struct Config {
     pub upload_dir: PathBuf,
     pub giphy_api_key: Option<String>,
+    /// GIPHY's API (`GIPHY_API_URL`, default https://api.giphy.com).
+    pub giphy_api_url: String,
     pub livekit_api_key: Option<String>,
     pub livekit_api_secret: Option<String>,
     /// Public LiveKit address; None = work it out from the request.
@@ -248,6 +250,7 @@ impl Config {
                 .unwrap_or_else(|_| "data/uploads".into())
                 .into(),
             giphy_api_key: env_opt("GIPHY_API_KEY"),
+            giphy_api_url: url_env("GIPHY_API_URL", "https://api.giphy.com"),
             livekit_api_key: env_opt("LIVEKIT_API_KEY"),
             livekit_api_secret: env_opt("LIVEKIT_API_SECRET"),
             livekit_url: env_opt("LIVEKIT_URL"),

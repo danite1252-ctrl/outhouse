@@ -738,7 +738,11 @@ async fn look_up(st: &AppState, query: &str) -> Option<ItemLookup> {
         item_id,
         name: embed.title.clone()?,
         quality,
-        icon_url: embed.thumbnail_url.clone().unwrap_or_default(),
+        icon_url: embed
+            .thumbnail_url
+            .as_deref()
+            .and_then(crate::media_proxy::proxied)
+            .unwrap_or_default(),
         tooltip: embed.description.clone().unwrap_or_default(),
         url: embed.url.clone(),
         lines: Vec::new(),

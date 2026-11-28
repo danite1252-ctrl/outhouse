@@ -826,6 +826,9 @@ pub fn router(state: AppState) -> Router {
         )
         // GIFs, files, gateway
         .route("/api/gifs", get(gifs::search))
+        // Remote pictures and videos, fetched and cached by this server.
+        .route("/api/media/sign", post(crate::media_proxy::sign_urls))
+        .route("/api/media/{sig}", get(crate::media_proxy::serve))
         .route("/files/{key}/{name}", get(files::serve))
         .route("/api/gateway", get(gateway::gateway))
         // Each request gets its own staff context (for the safety log).

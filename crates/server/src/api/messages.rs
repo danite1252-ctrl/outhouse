@@ -332,7 +332,7 @@ pub(crate) async fn hydrate(db: &PgPool, rows: Vec<MessageRow>) -> AppResult<Vec
         })
         .collect();
 
-    Ok(rows
+    let mut messages: Vec<Message> = rows
         .into_iter()
         .map(|r| Message {
             reply_to: r.reply_to_id.and_then(|id| reply_map.get(&id).cloned()),
@@ -363,7 +363,13 @@ pub(crate) async fn hydrate(db: &PgPool, rows: Vec<MessageRow>) -> AppResult<Vec
             forward: r.forward.map(|f| f.0),
             system: r.system.map(|s| s.0.to_message()),
         })
-        .collect())
+        .collect();
+    // Remote pictures (link previews, bot and webhook embeds, webhook avatars)
+    // only ever reach clients through the media proxy.
+    for m in &mut messages {
+        crate::media_proxy::message_for_client(m);
+    }
+    Ok(messages)
 }
 
 pub async fn fetch_message(db: &PgPool, message_id: i64) -> AppResult<Message> {
@@ -419,7 +425,11 @@ pub async fn insert_embeds(db: &PgPool, message_id: i64, embeds: &[Embed]) -> Ap
     for (i, e) in embeds.iter().enumerate() {
         // Bots, webhooks and news feeds can send anything: only web links
         // (never javascript: and friends) and sensible sizes are kept.
-        let e = &crate::security::clean_embed(e);
+        let mut e = crate::security::clean_embed(e);
+        // Saved with the original picture addresses: clients get them through
+        // the media proxy when the message is read (media_proxy.rs).
+        crate::media_proxy::embed_for_storage(&mut e);
+        let e = &e;
         sqlx::query(
             "INSERT INTO message_embeds
                  (message_id, position, url, kind, title, description, site_name, image_url,

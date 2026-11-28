@@ -165,6 +165,8 @@ pub struct ServerStatus {
     /// Where the two-factor encryption key comes from: "env"
     /// (AUTH_SECRET_KEY), "file" (a key file the server made) or "missing".
     pub auth_key: &'static str,
+    /// The media proxy: cache size and counts since start (media_proxy.rs).
+    pub media_proxy: serde_json::Value,
 }
 
 /// Reads the server's version: `OUTHOUSE_VERSION`, else the VERSION file
@@ -303,6 +305,7 @@ pub async fn server_status(
         detector: super::detector::health(&st).await,
         email: crate::mail::status_json(),
         auth_key: crate::twofa::key_source().as_str(),
+        media_proxy: crate::media_proxy::status_json().await,
     }))
 }
 

@@ -234,6 +234,10 @@ fn origin_of(url: &str) -> Option<String> {
     })
 }
 
+/// The only third-party site a page may load, and only after a click on a
+/// video card's Play button (web/app.js `clickToLoad`).
+pub const YOUTUBE_PLAYER_ORIGIN: &str = "https://www.youtube-nocookie.com";
+
 /// The Content-Security-Policy for Outhouse's own pages.
 pub fn build_csp(config: &Config, script_hashes: &[String]) -> String {
     // Voice: LiveKit's address (the same site, normally; LIVEKIT_URL), with
@@ -261,16 +265,11 @@ pub fn build_csp(config: &Config, script_hashes: &[String]) -> String {
             }
         }
     }
-    // Link previews, GIFs and Battle.net pictures come from all over the web.
-    let mut img = vec!["'self'", "data:", "blob:", "https:"]
-        .into_iter()
-        .map(String::from)
-        .collect::<Vec<_>>();
-    if let Some(o) = origin_of(&config.wowhead_icon_url) {
-        if o.starts_with("http://") {
-            img.push(o);
-        }
-    }
+    // Pictures and videos only from this server: remote ones (link previews,
+    // GIFs, Wowhead and Battle.net pictures, bot and webhook embeds) come
+    // through the media proxy (media_proxy.rs), so a visitor's browser never
+    // contacts another site.
+    let img = ["'self'", "data:", "blob:"];
     // blob: is for the microphone noise gate (an AudioWorklet the client
     // builds from a string); only a script already running here can make one.
     let mut script = vec!["'self'".to_string(), "blob:".to_string()];
@@ -286,10 +285,12 @@ pub fn build_csp(config: &Config, script_hashes: &[String]) -> String {
         "style-src 'self' 'unsafe-inline'".into(),
         "font-src 'self' data:".into(),
         format!("img-src {}", img.join(" ")),
-        "media-src 'self' data: blob: https:".into(),
+        "media-src 'self' blob:".into(),
         format!("connect-src {}", connect.join(" ")),
-        // The invite page tries the outhouse:// app link in a hidden frame (Firefox).
-        "frame-src outhouse:".into(),
+        // The invite page tries the outhouse:// app link in a hidden frame
+        // (Firefox). YouTube's privacy-enhanced player only loads after
+        // someone clicks Play on a video card (click to load).
+        format!("frame-src outhouse: {YOUTUBE_PLAYER_ORIGIN}"),
         "worker-src 'self'".into(),
         "manifest-src 'self'".into(),
         "object-src 'none'".into(),
@@ -322,7 +323,9 @@ pub async fn headers(req: Request, next: Next) -> Response {
         h,
         HeaderName::from_static("permissions-policy"),
         "geolocation=(), payment=(), usb=(), serial=(), hid=(), camera=(self), \
-         microphone=(self), display-capture=(self), fullscreen=(self)",
+         microphone=(self), display-capture=(self), \
+         fullscreen=(self \"https://www.youtube-nocookie.com\"), \
+         autoplay=(self \"https://www.youtube-nocookie.com\")",
     );
     set_default(
         h,
@@ -682,6 +685,177 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 10, "found only {checked} web files");
+    }
+
+    /// Every file in web/ that a browser loads (HTML, CSS, JS, SVG, the
+    /// manifest; not the vendored LiveKit library or the example bots).
+    fn web_files() -> Vec<(std::path::PathBuf, String)> {
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
+        let mut out = Vec::new();
+        let mut dirs = vec![web];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("web folder") {
+                let path = entry.unwrap().path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    if !["vendor", "bots", "updates"].contains(&name) {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if ["html", "css", "js", "svg", "webmanifest", "json"].contains(&ext) {
+                    out.push((
+                        path.clone(),
+                        std::fs::read_to_string(&path).unwrap_or_default(),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Nothing a page loads by itself comes from another site (GDPR: the
+    /// visitor's address must not go to third parties). The only other sites
+    /// named in web/ are links people click (they choose to go there), the
+    /// SVG namespace, the apps' own bridge and YouTube's player, which only
+    /// loads after a click on Play. A new address here must be added to the
+    /// list below on purpose, saying why.
+    #[test]
+    fn no_third_party_assets() {
+        const ALLOWED: &[(&str, &str)] = &[
+            ("http://www.w3.org", "SVG/XML namespace, never fetched"),
+            (
+                "http://c2pa.org",
+                "C2PA metadata namespace in the logo SVGs, never fetched",
+            ),
+            (
+                "http://outhouse.localhost",
+                "the Windows/Android app bridge (on the device)",
+            ),
+            (
+                "https://outhouse.localhost",
+                "the Windows/Android app bridge (on the device)",
+            ),
+            (
+                "https://www.youtube-nocookie.com",
+                "video cards: only after a click on Play",
+            ),
+            (
+                "https://www.wowhead.com",
+                "item links and news-feed presets (feeds are fetched by the server)",
+            ),
+            (
+                "https://report.cybertip.org",
+                "child-safety help links (clicked)",
+            ),
+            (
+                "https://www.esafety.gov.au",
+                "child-safety help links (clicked)",
+            ),
+            (
+                "https://www.accce.gov.au",
+                "child-safety help links (clicked)",
+            ),
+            ("https://example.com", "placeholder text in a form"),
+            ("https://oh.example", "placeholder text in a form"),
+        ];
+        let files = web_files();
+        assert!(files.len() > 20, "found only {} web files", files.len());
+        let mut found = Vec::new();
+        for (path, text) in &files {
+            let lower = text.to_ascii_lowercase();
+            let mut rest = lower.as_str();
+            while let Some(i) = rest.find("://") {
+                let start = rest[..i]
+                    .rfind(|c: char| !c.is_ascii_alphanumeric())
+                    .map(|p| p + 1)
+                    .unwrap_or(0);
+                let scheme = &rest[start..i];
+                let host_end = rest[i + 3..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+                    .map(|e| i + 3 + e)
+                    .unwrap_or(rest.len());
+                let host = &rest[i + 3..host_end];
+                if matches!(scheme, "http" | "https" | "ws" | "wss") && !host.is_empty() {
+                    let origin = format!("{scheme}://{host}");
+                    if !ALLOWED.iter().any(|(o, _)| *o == origin) {
+                        found.push(format!("{}: {origin}", path.display()));
+                    }
+                }
+                rest = &rest[host_end.max(i + 3)..];
+            }
+            // Protocol-relative addresses ("//cdn.example/x.js") in places that load.
+            for pat in [
+                "src=\"//",
+                "src='//",
+                "url(//",
+                "url(\"//",
+                "href=\"//",
+                "@import",
+            ] {
+                assert!(
+                    !lower.contains(pat),
+                    "{} loads something with {pat}",
+                    path.display()
+                );
+            }
+            for rel in ["preconnect", "dns-prefetch", "prefetch", "prerender"] {
+                assert!(
+                    !lower.contains(&format!("rel=\"{rel}\"")),
+                    "{} uses rel={rel}",
+                    path.display()
+                );
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "third-party addresses in web/:\n{}",
+            found.join("\n")
+        );
+    }
+
+    /// Pictures and videos only from this server (remote ones go through the
+    /// media proxy); frames only YouTube's click-to-load player.
+    #[test]
+    fn csp_keeps_pictures_and_videos_on_this_site() {
+        let mut config = crate::state::Config::from_env();
+        config.livekit_url = Some("wss://voice.example.test".into());
+        let csp = build_csp(&config, &[]);
+        let directive = |name: &str| {
+            csp.split(';')
+                .map(str::trim)
+                .find(|d| d.starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} in {csp}"))
+                .to_string()
+        };
+        for name in [
+            "img-src",
+            "media-src",
+            "connect-src",
+            "font-src",
+            "style-src",
+            "script-src",
+        ] {
+            let d = directive(name);
+            for word in d.split_whitespace().skip(1) {
+                assert!(
+                    !matches!(word, "https:" | "http:" | "*" | "wss:" | "ws:"),
+                    "{name} allows every site: {d}"
+                );
+            }
+        }
+        assert_eq!(directive("img-src"), "img-src 'self' data: blob:");
+        assert_eq!(directive("media-src"), "media-src 'self' blob:");
+        assert_eq!(
+            directive("frame-src"),
+            format!("frame-src outhouse: {YOUTUBE_PLAYER_ORIGIN}")
+        );
+        let connect = directive("connect-src");
+        assert!(
+            connect.contains("wss://voice.example.test")
+                && connect.contains("https://voice.example.test")
+        );
     }
 
     #[test]

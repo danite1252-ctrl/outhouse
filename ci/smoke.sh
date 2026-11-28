@@ -77,11 +77,18 @@ export MESSAGE_REQUESTS_PER_DAY=4 MESSAGE_REQUEST_MAX_MESSAGES=3
 export PREMIUM_UPLOAD_MB=30 PREMIUM_PERSONAL_SOUNDS=3
 # Staff hourly caps small enough for ci/staff_test.sh to reach (defaults 30 and 5).
 export STAFF_ACTIONS_PER_HOUR=8 STAFF_HEAVY_ACTIONS_PER_HOUR=10
+# Remote pictures, videos and GIPHY's API for the media proxy (ci/media_mock.py, ci/media_proxy_test.sh).
+MEDIA=http://127.0.0.1:8094
+python3 ci/media_mock.py 8094 >/tmp/media-mock.log 2>&1 &
+MEDIA_PID=$!
+export MEDIA_PROXY_ALLOW_ORIGINS=$MEDIA GIPHY_API_KEY=mock-giphy-key GIPHY_API_URL=$MEDIA
+export MEDIA_PROXY_CACHE_DIR=/tmp/outhouse-media-cache MEDIA_PROXY_CACHE_MB=64
+rm -rf "$MEDIA_PROXY_CACHE_DIR"
 # Gateway probe files from an earlier run would satisfy "wait for READY" before the new probe starts.
 rm -f /tmp/gw-*.jsonl
 ./target/debug/outhouse-server >"$LOG" 2>&1 &
 SERVER=$!
-trap 'kill $SERVER $MOCK_PID $LK_PID $PUSH_PID $SMTP_PID $DETECTOR_PID 2>/dev/null || true' EXIT
+trap 'kill $SERVER $MOCK_PID $LK_PID $PUSH_PID $SMTP_PID $MEDIA_PID $DETECTOR_PID 2>/dev/null || true' EXIT
 
 for i in $(seq 1 60); do
   curl -fsS "$BASE/api/health" >/dev/null 2>&1 && break
@@ -1022,7 +1029,7 @@ call GET "/api/guilds/$GUILD/audit-log?action=raid_settings_update" | jq -e 'any
 call PUT "/api/guilds/$GUILD/raid-settings" '{"manager_role_ids":[],"card_cleanup_series":"next","card_cleanup_single":"off"}' >/dev/null
 
 step "wow: /item (mock Wowhead, cache, fallbacks)"
-call POST "/api/channels/$CHAN/wow/item" '{"query":"thunderfury"}' | jq -e '.interaction.command == "item" and (.embeds[0] | .kind == "wow-item" and .title == "Thunderfury, Blessed Blade of the Windseeker" and .color == 16744448 and (.description | contains("Item Level 80")) and (.url | endswith("/classic/item=19019")) and (.thumbnail_url | endswith("/inv_sword_39.jpg")) and (.fields[0].value == "Legendary"))' >/dev/null
+call POST "/api/channels/$CHAN/wow/item" '{"query":"thunderfury"}' | jq -e '.interaction.command == "item" and (.embeds[0] | .kind == "wow-item" and .title == "Thunderfury, Blessed Blade of the Windseeker" and .color == 16744448 and (.description | contains("Item Level 80")) and (.url | endswith("/classic/item=19019")) and (.thumbnail_url | startswith("/api/media/") and contains("inv_sword_39.jpg")) and (.fields[0].value == "Legendary"))' >/dev/null
 call POST "/api/channels/$CHAN/wow/item" '{"query":"19019"}' | jq -e '.embeds[0].title == "Thunderfury, Blessed Blade of the Windseeker"' >/dev/null
 call POST "/api/channels/$CHAN/wow/item" '{"query":"THUNDERFURY"}' >/dev/null
 curl -fsS "$MOCK/__hits" | jq -e '."/tooltip/item/19019" == 1 and ."/classic/search/suggestions-template" == 1' >/dev/null || { echo "item lookups weren't cached"; curl -sS "$MOCK/__hits"; exit 1; }
@@ -1161,7 +1168,7 @@ call PUT "/api/events/$AR/signup" '{"status":"yes","role":"healer","spec":"Resto
 call DELETE "/api/events/$AR?scope=one" >/dev/null
 # Item cards from WoW: Forever's own item data when Wowhead doesn't have the item.
 call POST "/api/channels/$CHAN/wow/item" '{"query":"990001"}' | jq -e '.embeds[0] | .kind == "wow-item" and .title == "Skyborne Sash" and .color == 10696174
-  and (.description | contains("Item Level 62")) and (.footer | contains("Battle.net")) and (.thumbnail_url | endswith("/icons/inv_belt_13.jpg"))' >/dev/null
+  and (.description | contains("Item Level 62")) and (.footer | contains("Battle.net")) and (.thumbnail_url | startswith("/api/media/") and contains("%2Ficons%2Finv_belt_13.jpg"))' >/dev/null
 call POST "/api/channels/$CHAN/wow/item" '{"query":"Skyborne Sash"}' | jq -e '.embeds[0].title == "Skyborne Sash"' >/dev/null
 
 step "wow: Armory links for TBC Anniversary and Classic Era characters"
@@ -2759,7 +2766,7 @@ XI=$(jq -r 'select(.t == "INTERACTION_CREATE") | .d.id' /tmp/gw-linky.jsonl | he
 TOKEN=$XB_TOKEN
 call POST "/api/interactions/$XI/reply" '{"content":"","embeds":[{"url":"javascript:alert(document.domain)","kind":"rich","title":"click me","author_name":"me","author_url":" JavaScript:alert(1)","thumbnail_url":"data:text/html,x","image_url":"https://img.example/a.png","fields":[{"name":"a","value":"b"}]}]}' \
   | jq -e '.embeds[0].url == "" and .embeds[0].author_url == null and .embeds[0].thumbnail_url == null
-           and .embeds[0].image_url == "https://img.example/a.png" and .embeds[0].title == "click me"' >/dev/null
+           and (.embeds[0].image_url | startswith("/api/media/") and contains("img.example")) and .embeds[0].title == "click me"' >/dev/null
 TOKEN=$TOKEN_A
 call GET "/api/channels/$CHAN/messages" | jq -e '[.[] | .embeds[] | .url, .author_url, .image_url, .thumbnail_url | select(. != null and . != "") | select(test("^(https?://|/[^/])") | not)] | length == 0' >/dev/null \
   || { echo "a non-web link is stored in an embed"; exit 1; }
@@ -5078,5 +5085,12 @@ BASE=$BASE DATABASE_URL=$DATABASE_URL bash ci/joinmsg_test.sh
 # ---------------------------------------------------------------------------
 step "premium: Golden Throne and Golden Outhouse (ci/premium_test.sh)"
 BASE=$BASE DATABASE_URL=$DATABASE_URL OWNER_TOKEN=$TOKEN_A bash ci/premium_test.sh
+
+# ---------------------------------------------------------------------------
+# The media proxy (feat-media-proxy): remote pictures and videos only through
+# this server; its own script, so it can also run on its own.
+# ---------------------------------------------------------------------------
+step "media proxy: signed addresses, SSRF rules, types, sizes, cache, GIFs, embeds (ci/media_proxy_test.sh)"
+BASE=$BASE DATABASE_URL=$DATABASE_URL OWNER_TOKEN=$TOKEN_A MEDIA=$MEDIA bash ci/media_proxy_test.sh
 
 echo "Smoke test passed."

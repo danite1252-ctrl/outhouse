@@ -457,7 +457,7 @@ function renderWowEmbed(e) {
   if (e.kind === "wow-item") {
     const found = e.color != null;
     return el("div", { class: `wow-embed wow-item${found ? "" : " missing"}`, style: colour ? `--q:${colour}` : "" },
-      e.thumbnail_url ? hideBroken(el("img", { class: "wow-icon", src: e.thumbnail_url, alt: "", loading: "lazy" })) : el("div", { class: "wow-icon blank" }, found ? "?" : "🔎"),
+      localMedia(e.thumbnail_url) ? hideBroken(el("img", { class: "wow-icon", src: e.thumbnail_url, alt: "", loading: "lazy" })) : el("div", { class: "wow-icon blank" }, found ? "?" : "🔎"),
       el("div", { class: "wow-main" },
         wowLink(e.title ?? "Item", e.url, "wow-title"),
         e.description ? el("div", { class: "wow-tooltip" }, e.description) : null,
@@ -469,7 +469,8 @@ function renderWowEmbed(e) {
       .map((line) => { const at = line.indexOf(": "); return at > 0 ? { label: line.slice(0, at), url: line.slice(at + 2).trim() } : null; })
       .filter((l) => l && /^https?:\/\//i.test(l.url));
     const fields = (e.fields ?? []).filter((f) => f.name !== "Armory");
-    const thumb = e.thumbnail_url && /^(\/api\/wow\/avatars\/|https?:\/\/)/.test(e.thumbnail_url) ? e.thumbnail_url : null;
+    // Our copy of the portrait (the server proxies Battle.net's pictures).
+    const thumb = localMedia(e.thumbnail_url);
     return el("div", { class: `wow-embed wow-char${thumb ? " has-portrait" : ""}`, style: colour ? `--q:${colour}` : "" },
       thumb ? hideBroken(el("img", { class: "wow-portrait", src: thumb, alt: "", loading: "lazy" })) : null,
       el("div", { class: "wow-main" },
@@ -490,7 +491,7 @@ function renderWowEmbed(e) {
       el("div", { class: "wow-site" }, e.site_name ?? "Link"),
       wowLink(e.title ?? e.url, e.url, "wow-title"),
       e.description ? el("div", { class: "wow-desc" }, e.description) : null),
-    e.thumbnail_url ? hideBroken(el("img", { class: "wow-thumb", src: e.thumbnail_url, alt: "", loading: "lazy" })) : null);
+    localMedia(e.thumbnail_url) ? hideBroken(el("img", { class: "wow-thumb", src: e.thumbnail_url, alt: "", loading: "lazy" })) : null);
 }
 
 const wowBaseRenderEmbeds = renderEmbeds;

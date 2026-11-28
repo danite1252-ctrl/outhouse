@@ -127,6 +127,10 @@ pub async fn forward(
         }
     };
     snapshot.source_spoiler |= from_spoiler;
+    // Saved with the original picture addresses (clients get proxied ones).
+    for e in &mut snapshot.embeds {
+        crate::media_proxy::embed_for_storage(e);
+    }
     let files = sqlx::query_as::<_, FileRow>(
         "SELECT storage_key, filename, content_type, size, voice, duration_ms, waveform
          FROM attachments WHERE message_id = $1 ORDER BY id",

@@ -70,8 +70,19 @@ pub fn spawn_previews(
             }
             match fetch_preview(&url).await {
                 Ok(Some(embed)) => embeds.push(embed),
-                Ok(None) => {}
-                Err(e) => tracing::debug!(%url, error = %e, "no link preview"),
+                Ok(None) => {
+                    if let Some(e) = youtube_card(&url) {
+                        embeds.push(e);
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(%url, error = %e, "no link preview");
+                    // YouTube often answers servers with a consent page: a
+                    // plain video card still works (click to load).
+                    if let Some(e) = youtube_card(&url) {
+                        embeds.push(e);
+                    }
+                }
             }
         }
         if embeds.is_empty() {
@@ -81,6 +92,20 @@ pub fn spawn_previews(
             tracing::warn!(error = %e, "saving link previews failed");
         }
     });
+}
+
+/// A plain card for a YouTube link (its picture comes through the media
+/// proxy; the player only loads when someone clicks Play).
+fn youtube_card(url: &str) -> Option<Embed> {
+    let id = crate::media_proxy::youtube_id(url)?;
+    Some(Embed {
+        url: url.to_string(),
+        kind: "link".into(),
+        title: Some("YouTube video".into()),
+        site_name: Some("YouTube".into()),
+        image_url: Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")),
+        ..Default::default()
+    })
 }
 
 async fn save_and_announce(
@@ -195,7 +220,7 @@ pub struct Fetched {
     /// Where we ended up after redirects.
     pub final_url: Url,
     pub content_type: String,
-    /// Empty for images when `skip_image_bodies` was set.
+    /// Empty for images and videos when `skip_image_bodies` was set.
     pub body: Vec<u8>,
 }
 
@@ -242,7 +267,8 @@ pub async fn safe_fetch(
             .unwrap_or("")
             .to_ascii_lowercase();
         let mut body = Vec::new();
-        if !(skip_image_bodies && content_type.starts_with("image/")) {
+        let media = content_type.starts_with("image/") || content_type.starts_with("video/");
+        if !(skip_image_bodies && media) {
             while let Some(chunk) = resp.chunk().await? {
                 body.extend_from_slice(&chunk);
                 if body.len() >= max_bytes {
@@ -269,6 +295,15 @@ pub async fn fetch_preview(raw_url: &str) -> anyhow::Result<Option<Embed>> {
         return Ok(Some(Embed {
             url: raw_url.to_string(),
             kind: "image".into(),
+            image_url: Some(page.final_url.to_string()),
+            ..Default::default()
+        }));
+    }
+    // A link straight to a video: played from our copy (the media proxy).
+    if page.content_type.starts_with("video/mp4") || page.content_type.starts_with("video/webm") {
+        return Ok(Some(Embed {
+            url: raw_url.to_string(),
+            kind: "video".into(),
             image_url: Some(page.final_url.to_string()),
             ..Default::default()
         }));

@@ -18,6 +18,7 @@ mod ips;
 mod livekit;
 mod mail;
 mod media;
+mod media_proxy;
 mod perms;
 mod push;
 mod security;
@@ -86,6 +87,11 @@ async fn main() -> anyhow::Result<()> {
     // Email (password resets, confirmations) and the two-factor secret key.
     mail::init(&config);
     twofa::init(&config.upload_dir);
+    // Remote pictures and videos come through this server (media_proxy.rs).
+    if let Err(e) = media_proxy::init(&db, &config).await {
+        tracing::error!(error = %e, "the media proxy couldn't start; remote pictures won't load");
+    }
+    media_proxy::spawn_sweeper();
     let mut state = AppState::new(db, config);
     match push::load_or_create(&state.db).await {
         Ok(vapid) => state.vapid = Some(std::sync::Arc::new(vapid)),

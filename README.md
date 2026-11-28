@@ -108,6 +108,13 @@ GIPHY_API_KEY=your-key-here
 ```
 Restart the server.
 
+GIF searches go through the server, and every remote picture or video (GIFs,
+link previews, Wowhead and Battle.net pictures, bot and webhook embeds) comes
+through its media proxy (`/api/media/...`, cached in `UPLOAD_DIR/.media-cache`,
+`MEDIA_PROXY_CACHE_MB`, default 2048), so people's browsers only ever talk to
+your server. YouTube links show a picture and a Play button; YouTube's player
+(youtube-nocookie.com) loads only when someone clicks Play.
+
 ### 5. Try it
 1. Create an account, then press **+** to build an outhouse.
 2. Open a second browser (or a private window), create another account.

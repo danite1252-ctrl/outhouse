@@ -1146,18 +1146,61 @@ function renderRich(e) {
   return el("div", { class: "embed rich", style: `border-left-color:${colour}` },
     el("div", { class: "rich-main" },
       e.author_name ? el("div", { class: "rich-author" },
-        e.author_icon_url ? el("img", { src: e.author_icon_url, alt: "" }) : null,
+        localMedia(e.author_icon_url) ? el("img", { src: e.author_icon_url, alt: "" }) : null,
         linkOrText(e.author_name, e.author_url, "")) : null,
       e.title ? linkOrText(e.title, e.url, "title") : null,
       e.description ? el("div", { class: "desc" }, renderText(e.description)) : null,
       e.fields?.length ? el("div", { class: "rich-fields" }, e.fields.map((f) =>
         el("div", { class: `rich-field${f.inline ? " inline" : ""}` }, el("div", { class: "fname" }, f.name), el("div", { class: "fvalue" }, renderText(f.value))))) : null,
-      e.image_url ? el("img", { class: "rich-image", src: e.image_url, alt: "", loading: "lazy", onclick: () => openLightbox(e.image_url) }) : null,
+      localMedia(e.image_url) ? el("img", { class: "rich-image", src: e.image_url, alt: "", loading: "lazy", onclick: () => openLightbox(e.image_url) }) : null,
       e.footer || e.timestamp ? el("div", { class: "rich-footer" },
         [e.footer, e.timestamp ? new Date(e.timestamp).toLocaleString() : null].filter(Boolean).join(" • ")) : null,
     ),
-    e.thumbnail_url ? el("img", { class: "rich-thumb", src: e.thumbnail_url, alt: "", loading: "lazy" }) : null,
+    localMedia(e.thumbnail_url) ? el("img", { class: "rich-thumb", src: e.thumbnail_url, alt: "", loading: "lazy" }) : null,
   );
+}
+
+// Pictures and videos in embeds come from this server only: it rewrites
+// remote addresses to its media proxy (/api/media/...). Anything else is
+// left out rather than loaded from another site.
+const localMedia = (url) => (typeof url === "string" && /^\/(?![/\\])/.test(url) ? url : null);
+
+// The video ID in a YouTube link (watch?v=, youtu.be/, shorts/).
+function youTubeId(url) {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
+    let id = null;
+    if (host === "youtu.be") id = u.pathname.slice(1);
+    else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      id = u.pathname === "/watch" ? u.searchParams.get("v") : (u.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1];
+    }
+    return /^[\w-]{11}$/.test(id || "") ? id : null;
+  } catch { return null; }
+}
+
+// A YouTube card: our copy of the picture and a Play button. Nothing loads
+// from YouTube until it's clicked; then its privacy-enhanced player
+// (youtube-nocookie.com) goes in its place.
+function clickToLoad(e, id) {
+  const thumb = localMedia(e.image_url);
+  const frame = el("div", { class: "ctl-frame" },
+    thumb ? el("img", { src: thumb, alt: "", loading: "lazy" }) : null,
+    el("button", { type: "button", class: "ctl-play", "aria-label": `Play ${e.title || "video"} (loads from YouTube)`, onclick: (ev) => {
+      ev.stopPropagation();
+      const start = (() => { try { const t = new URL(e.url).searchParams.get("t"); return t && /^\d+s?$/.test(t) ? `&start=${parseInt(t, 10)}` : ""; } catch { return ""; } })();
+      frame.replaceChildren(el("iframe", {
+        src: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0${start}`,
+        title: e.title || "YouTube video", allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+        allowfullscreen: true, referrerpolicy: "strict-origin-when-cross-origin",
+      }));
+      frame.classList.add("playing");
+    } }, el("span", { class: "ctl-icon", "aria-hidden": "true" }, "▶"), el("span", {}, "Play"), el("span", { class: "ctl-note" }, "loads from YouTube")));
+  return el("div", { class: "embed video-card" },
+    el("div", { class: "site" }, e.site_name || "YouTube"),
+    e.title && safeHref(e.url) ? el("a", { class: "title", href: safeHref(e.url), target: "_blank", rel: "noopener noreferrer" }, e.title) : null,
+    frame,
+    el("div", { class: "ctl-hint muted small" }, "Playing it connects you to YouTube (youtube-nocookie.com)."));
 }
 
 function renderEmbeds(m) {
@@ -1165,14 +1208,21 @@ function renderEmbeds(m) {
   return m.embeds.map((e) => {
     if (e.kind === "rich") return renderRich(e);
     if (e.kind === "image") {
-      return el("div", { class: "embed-image" }, el("img", { src: e.image_url, alt: "", loading: "lazy", onclick: () => openLightbox(e.image_url) }));
+      const src = localMedia(e.image_url);
+      return src ? el("div", { class: "embed-image" }, el("img", { src, alt: "", loading: "lazy", onclick: () => openLightbox(src) })) : null;
     }
+    if (e.kind === "video") {
+      const src = localMedia(e.image_url);
+      return src ? el("div", { class: "embed-image" }, el("video", { src, controls: true, preload: "metadata", playsinline: true })) : null;
+    }
+    const yt = youTubeId(e.url);
+    if (yt) return clickToLoad(e, yt);
     return el("div", { class: "embed" },
       e.site_name ? el("div", { class: "site" }, e.site_name) : null,
       e.title && safeHref(e.url) ? el("a", { class: "title", href: safeHref(e.url), target: "_blank", rel: "noopener noreferrer" }, e.title)
         : e.title ? el("span", { class: "title" }, e.title) : null,
       e.description ? el("div", { class: "desc" }, e.description) : null,
-      e.image_url ? el("img", { src: e.image_url, alt: "", loading: "lazy", onclick: () => openLightbox(e.image_url) }) : null,
+      localMedia(e.image_url) ? el("img", { src: e.image_url, alt: "", loading: "lazy", onclick: () => openLightbox(e.image_url) }) : null,
     );
   });
 }

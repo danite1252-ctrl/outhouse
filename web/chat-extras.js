@@ -228,7 +228,7 @@ function messageCard(m, { terms = null, showChannel = false, unpin = false } = {
       unpin ? el("button", { class: "sp-x", title: "Unpin", "aria-label": "Unpin", onclick: (e) => { e.stopPropagation(); togglePin(m); } }, "✕") : null),
     m.content && !imageOnly ? el("div", { class: "sp-text" }, terms ? highlighted(m.content, terms) : renderText(m.content)) : null,
     m.event ? el("div", { class: "sp-text muted" }, `📅 ${m.event.title}`) : null,
-    image || imageEmbed ? el("img", { class: "sp-thumb", src: image ? image.url : imageEmbed.image_url, alt: "", loading: "lazy" }) : null,
+    image || localMedia(imageEmbed?.image_url) ? el("img", { class: "sp-thumb", src: image ? image.url : imageEmbed.image_url, alt: "", loading: "lazy" }) : null,
     others > 0 ? el("div", { class: "sp-files" }, `📎 ${others} file${others === 1 ? "" : "s"}`) : null);
   node.addEventListener("keydown", (e) => { if (e.key === "Enter") node.click(); });
   return node;
