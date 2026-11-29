@@ -911,6 +911,7 @@ pub(crate) async fn create_message_ex(
             tokio::fs::write(st.config.upload_dir.join(&f.storage_key), &f.data)
                 .await
                 .map_err(|e| anyhow::anyhow!("saving upload: {e}"))?;
+            crate::storage::note_written(f.data.len() as u64);
         }
     }
 
@@ -1266,11 +1267,15 @@ pub async fn upload(
                         "Up to {MAX_FILES} files per message."
                     )));
                 }
+                // The disk is nearly full: no new files (text still sends).
+                crate::storage::check_upload_space()?;
                 let filename = clean_filename(field.file_name().unwrap_or("file"));
                 let content_type = guess_content_type(&filename).to_string();
                 let data =
                     crate::api::premium::read_field_limited(field, &filename, file_limit, dm)
                         .await?;
+                // Photos lose their EXIF (GPS) and are turned upright (photos.rs).
+                let data = crate::photos::prepare(data).await;
                 files.push(PendingFile {
                     storage_key: auth::random_code(24, KEY_ALPHABET),
                     filename,

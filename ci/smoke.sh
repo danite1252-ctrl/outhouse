@@ -70,6 +70,9 @@ curl -fsS "$DETECTOR_URL/health" | jq -e '.ok and .test_mode' >/dev/null || { ec
 python3 ci/detector_images.py /tmp/dt >/dev/null
 # IP retention runs on demand (POST /api/safety/ips/purge) only with this switch.
 export OUTHOUSE_TEST_HOOKS=1
+# Storage (storage.rs): a healthy pretend disk, so a fuller runner disk never pauses
+# uploads or sends alerts mid-test (ci/storage_test.sh moves it with a test hook).
+export STORAGE_FAKE_TOTAL_GB=100 STORAGE_FAKE_FREE_GB=60
 # Message requests: a small daily limit so the test can reach it (the default is 10).
 export MESSAGE_REQUESTS_PER_DAY=4 MESSAGE_REQUEST_MAX_MESSAGES=3
 # Premium uploads: 30 MB here (default 100) and 3 personal sounds (default 10), so ci/premium_test.sh can test the
@@ -5092,5 +5095,14 @@ BASE=$BASE DATABASE_URL=$DATABASE_URL OWNER_TOKEN=$TOKEN_A bash ci/premium_test.
 # ---------------------------------------------------------------------------
 step "media proxy: signed addresses, SSRF rules, types, sizes, cache, GIFs, embeds (ci/media_proxy_test.sh)"
 BASE=$BASE DATABASE_URL=$DATABASE_URL OWNER_TOKEN=$TOKEN_A MEDIA=$MEDIA bash ci/media_proxy_test.sh
+
+# ---------------------------------------------------------------------------
+# Storage (feat-storage): Server status → Storage, photos without EXIF/GPS,
+# GIFs as MP4, alerts and the low-disk safety stop. Its own script; it
+# pretends the disk is full (test hook), so it runs last.
+# ---------------------------------------------------------------------------
+step "storage: status, photos, GIFs as MP4, alerts, low-disk stop (ci/storage_test.sh)"
+BASE=$BASE DATABASE_URL=$DATABASE_URL OWNER_TOKEN=$TOKEN_A MAIL_DIR=$MAIL_DIR PUSH=$PUSH MEDIA=$MEDIA \
+  UPLOAD_DIR=${UPLOAD_DIR:-/tmp/outhouse-uploads} bash ci/storage_test.sh
 
 echo "Smoke test passed."

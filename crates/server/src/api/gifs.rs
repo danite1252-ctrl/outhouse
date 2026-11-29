@@ -95,6 +95,7 @@ fn parse_giphy(body: &Value) -> Vec<Gif> {
             .or_else(|| v.as_u64().map(|n| n as u32))
             .unwrap_or(0)
     };
+    let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
     body["data"]
         .as_array()
         .map(|items| {
@@ -115,6 +116,11 @@ fn parse_giphy(body: &Value) -> Vec<Gif> {
                         url: full["url"].as_str()?.to_string(),
                         width: num(&preview["width"]),
                         height: num(&preview["height"]),
+                        // Like Discord: the picker plays MP4 (or WebP), never
+                        // the much bigger .gif when there's a choice.
+                        preview_mp4: text(&preview["mp4"]),
+                        preview_webp: text(&preview["webp"]),
+                        still_url: text(&images["fixed_width_still"]["url"]),
                     })
                 })
                 .collect()
@@ -179,12 +185,98 @@ pub async fn search(
 /// contacts GIPHY (`url`, the GIF that gets posted, stays GIPHY's address: it
 /// becomes the message's link, whose preview is proxied too).
 fn for_client(gifs: Vec<Gif>) -> Vec<Gif> {
+    let proxied = |v: Option<String>| v.and_then(|u| crate::media_proxy::proxied(&u));
     gifs.into_iter()
         .filter_map(|mut g| {
             g.preview_url = crate::media_proxy::proxied(&g.preview_url)?;
+            g.preview_mp4 = proxied(g.preview_mp4.take());
+            g.preview_webp = proxied(g.preview_webp.take());
+            g.still_url = proxied(g.still_url.take());
             Some(g)
         })
         .collect()
+}
+
+// ---------- GIPHY links in messages: looping MP4 instead of .gif ----------
+
+/// Where GIPHY's pictures can come from besides *.giphy.com: the origin of
+/// `GIPHY_API_URL` when it's a stand-in (CI's ci/media_mock.py serves both).
+fn extra_media_origin() -> Option<&'static str> {
+    static O: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    O.get_or_init(|| {
+        let raw = std::env::var("GIPHY_API_URL").ok()?;
+        let u = reqwest::Url::parse(raw.trim()).ok()?;
+        let host = u.host_str()?.to_ascii_lowercase();
+        if host == "giphy.com" || host.ends_with(".giphy.com") {
+            return None;
+        }
+        Some(match u.port() {
+            Some(p) => format!("{}://{host}:{p}", u.scheme()),
+            None => format!("{}://{host}", u.scheme()),
+        })
+    })
+    .as_deref()
+}
+
+fn giphy_id_ok(id: &str) -> bool {
+    (5..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// A GIPHY GIF's ID and where its renditions live, from a link to it:
+/// `media*.giphy.com/media/[v1.…/]ID/<file>`, `i.giphy.com/ID.gif` or
+/// `giphy.com/gifs/some-title-ID`.
+pub fn giphy_gif(url: &str) -> Option<(String, String)> {
+    let u = reqwest::Url::parse(url.trim()).ok()?;
+    let host = u.host_str()?.to_ascii_lowercase();
+    let origin = match u.port() {
+        Some(p) => format!("{}://{host}:{p}", u.scheme()),
+        None => format!("{}://{host}", u.scheme()),
+    };
+    let giphy = host == "giphy.com" || host.ends_with(".giphy.com");
+    let stand_in = extra_media_origin() == Some(origin.as_str());
+    if !giphy && !stand_in {
+        return None;
+    }
+    let base = if giphy {
+        "https://media.giphy.com".to_string()
+    } else {
+        origin
+    };
+    let segs: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let id = if let Some(i) = segs.iter().position(|s| *s == "media") {
+        // media/ID/file or media/v1.xxx/ID/file
+        let rest = &segs[i + 1..];
+        match rest {
+            [v, id, _file] if v.starts_with("v1.") => (*id).to_string(),
+            [id, _file] => (*id).to_string(),
+            _ => return None,
+        }
+    } else if let (true, [gifs, slug]) = (giphy, segs.as_slice()) {
+        if *gifs != "gifs" && *gifs != "stickers" {
+            return None;
+        }
+        slug.rsplit('-').next()?.to_string()
+    } else if let (true, [file]) = (host == "i.giphy.com", segs.as_slice()) {
+        file.split('.').next()?.to_string()
+    } else {
+        return None;
+    };
+    giphy_id_ok(&id).then_some((id, base))
+}
+
+/// A looping-video card for a GIPHY link (Discord's "gifv"): the MP4
+/// (a fraction of the .gif's size) with the first frame as its poster. The
+/// message keeps the GIPHY link; old messages are upgraded when read.
+pub fn gifv_embed(url: &str) -> Option<outhouse_common::models::Embed> {
+    let (id, base) = giphy_gif(url)?;
+    Some(outhouse_common::models::Embed {
+        url: url.to_string(),
+        kind: "gifv".into(),
+        site_name: Some("GIPHY".into()),
+        image_url: Some(format!("{base}/media/{id}/giphy.mp4")),
+        thumbnail_url: Some(format!("{base}/media/{id}/giphy_s.gif")),
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]
@@ -199,6 +291,9 @@ mod tests {
             url: String::new(),
             width: 1,
             height: 1,
+            preview_mp4: None,
+            preview_webp: None,
+            still_url: None,
         }
     }
 
@@ -254,5 +349,65 @@ mod tests {
         assert_eq!(gifs.len(), 1);
         assert_eq!(gifs[0].url, "https://media.giphy.com/a/giphy.gif");
         assert_eq!(gifs[0].width, 200);
+        assert_eq!(gifs[0].preview_mp4, None);
+        let body = serde_json::json!({
+            "data": [{
+                "id": "abc",
+                "images": {
+                    "fixed_width": {"url": "https://media.giphy.com/media/abc/200w.gif", "mp4": "https://media.giphy.com/media/abc/200w.mp4",
+                                    "webp": "https://media.giphy.com/media/abc/200w.webp", "width": "200", "height": "150"},
+                    "fixed_width_still": {"url": "https://media.giphy.com/media/abc/200w_s.gif"},
+                    "downsized_medium": {"url": "https://media.giphy.com/media/abc/giphy-downsized-medium.gif"}
+                }
+            }]
+        });
+        let g = &parse_giphy(&body)[0];
+        assert_eq!(
+            g.preview_mp4.as_deref(),
+            Some("https://media.giphy.com/media/abc/200w.mp4")
+        );
+        assert_eq!(
+            g.preview_webp.as_deref(),
+            Some("https://media.giphy.com/media/abc/200w.webp")
+        );
+        assert_eq!(
+            g.still_url.as_deref(),
+            Some("https://media.giphy.com/media/abc/200w_s.gif")
+        );
+        let out = for_client(vec![g.clone()]);
+        assert!(out[0]
+            .preview_mp4
+            .as_deref()
+            .unwrap()
+            .starts_with("/api/media/"));
+        assert!(out[0]
+            .still_url
+            .as_deref()
+            .unwrap()
+            .starts_with("/api/media/"));
+    }
+
+    #[test]
+    fn giphy_links_become_looping_videos() {
+        for (link, id) in [
+            ("https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif", "l0MYt5jPR6QX5pnqM"),
+            ("https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjEx/l0MYt5jPR6QX5pnqM/giphy-downsized-medium.gif?cid=1&rid=giphy.gif", "l0MYt5jPR6QX5pnqM"),
+            ("https://i.giphy.com/3o7aD2saalBwwftBIY.gif", "3o7aD2saalBwwftBIY"),
+            ("https://giphy.com/gifs/cat-funny-xT9IgG50Fb7Mi0prBC", "xT9IgG50Fb7Mi0prBC"),
+        ] {
+            let e = gifv_embed(link).unwrap_or_else(|| panic!("{link}"));
+            assert_eq!(e.kind, "gifv");
+            assert_eq!(e.url, link);
+            assert_eq!(e.image_url.unwrap(), format!("https://media.giphy.com/media/{id}/giphy.mp4"));
+            assert_eq!(e.thumbnail_url.unwrap(), format!("https://media.giphy.com/media/{id}/giphy_s.gif"));
+        }
+        for other in [
+            "https://example.com/media/abcdef/giphy.gif",
+            "https://giphy.com/",
+            "https://media.giphy.com/media/../x.gif",
+            "not a link",
+        ] {
+            assert!(gifv_embed(other).is_none(), "{other}");
+        }
     }
 }

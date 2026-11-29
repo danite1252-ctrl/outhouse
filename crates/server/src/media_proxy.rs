@@ -335,6 +335,15 @@ fn original_opt(v: &mut Option<String>) {
 /// An embed as clients get it: every picture through the proxy (links stay
 /// as they are: opening one is the person's own choice).
 pub fn embed_for_client(e: &mut Embed) {
+    // A GIPHY .gif saved before GIFs played as video: its MP4 now.
+    if e.kind == "image" || e.kind == "link" {
+        if let Some(g) = crate::api::gifs::gifv_embed(&e.url) {
+            e.kind = g.kind;
+            e.image_url = g.image_url;
+            e.thumbnail_url = g.thumbnail_url;
+            e.site_name = g.site_name;
+        }
+    }
     if e.image_url.is_none() && e.kind == "link" {
         if let Some(id) = youtube_id(&e.url) {
             e.image_url = Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
@@ -765,6 +774,40 @@ impl CacheHandle {
     }
 }
 
+impl CacheHandle {
+    /// Removes the least recently used files until the cache holds at most
+    /// `target` bytes.
+    async fn trim_to(&self, target: u64) {
+        let mut gone = Vec::new();
+        {
+            let mut c = self.0.write().await;
+            if c.total <= target {
+                return;
+            }
+            let mut by_use: Vec<(String, u64, i64)> = c
+                .entries
+                .iter()
+                .map(|(k, (size, used, _))| (k.clone(), *size, *used))
+                .collect();
+            by_use.sort_by_key(|(_, _, used)| *used);
+            for (k, size, _) in by_use {
+                if c.total <= target {
+                    break;
+                }
+                c.entries.remove(&k);
+                c.total -= size;
+                gone.push(k);
+            }
+        }
+        for k in gone {
+            let (data, meta) = paths(&k);
+            let _ = tokio::fs::remove_file(meta).await;
+            let _ = tokio::fs::remove_file(data).await;
+            STATS.evicted.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 fn url_hash(url: &str) -> String {
     let d = Sha256::digest(url.as_bytes());
     d.iter().map(|b| format!("{b:02x}")).collect()
@@ -807,14 +850,10 @@ async fn lookup(hash: &str) -> Option<Meta> {
     Some(meta)
 }
 
-async fn store(hash: &str, f: &Fetched) -> std::io::Result<Meta> {
-    let (data, meta_path) = paths(hash);
-    if let Some(dir) = data.parent() {
-        tokio::fs::create_dir_all(dir).await?;
-    }
+fn meta_for(f: &Fetched) -> Meta {
     let now = chrono::Utc::now().timestamp();
     let digest = Sha256::digest(&f.body);
-    let meta = Meta {
+    Meta {
         content_type: f.content_type.into(),
         size: f.body.len() as u64,
         etag: format!(
@@ -826,7 +865,16 @@ async fn store(hash: &str, f: &Fetched) -> std::io::Result<Meta> {
         ),
         fetched: now,
         used: now,
-    };
+    }
+}
+
+async fn store(hash: &str, f: &Fetched) -> std::io::Result<Meta> {
+    let (data, meta_path) = paths(hash);
+    if let Some(dir) = data.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let meta = meta_for(f);
     let tmp = data.with_extension("tmp");
     tokio::fs::write(&tmp, &f.body).await?;
     tokio::fs::rename(&tmp, &data).await?;
@@ -880,6 +928,7 @@ struct Stats {
     bad_signature: AtomicU64,
     limited: AtomicU64,
     evicted: AtomicU64,
+    passed_through: AtomicU64,
 }
 
 static STATS: Stats = Stats {
@@ -892,6 +941,7 @@ static STATS: Stats = Stats {
     bad_signature: AtomicU64::new(0),
     limited: AtomicU64::new(0),
     evicted: AtomicU64::new(0),
+    passed_through: AtomicU64::new(0),
 };
 
 /// For Server status (site owner only): since the server started.
@@ -915,10 +965,12 @@ pub async fn status_json() -> serde_json::Value {
         "bad_signature": n(&STATS.bad_signature),
         "rate_limited": n(&STATS.limited),
         "evicted": n(&STATS.evicted),
+        "passed_through": n(&STATS.passed_through),
+        "low_space": low_space(),
     })
 }
 
-/// Tidies the cache every hour (age limit).
+/// Tidies the cache every hour (age limit; harder while the disk is low).
 pub fn spawn_sweeper() {
     tokio::spawn(async {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
@@ -926,8 +978,30 @@ pub fn spawn_sweeper() {
         loop {
             tick.tick().await;
             cache().evict().await;
+            if low_space() {
+                cache().trim_to(settings().cache_limit / 4).await;
+            }
         }
     });
+}
+
+/// The disk is nearly full (storage.rs): nothing new goes in the cache
+/// (pictures are passed straight through) and it's trimmed to a quarter of
+/// its limit, least recently used first.
+static LOW_SPACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn low_space() -> bool {
+    LOW_SPACE.load(Ordering::Relaxed)
+}
+
+pub async fn set_low_space(low: bool) {
+    let was = LOW_SPACE.swap(low, Ordering::Relaxed);
+    if low && !was {
+        tracing::warn!("media proxy: the disk is low, so the cache stops growing and is trimmed");
+        cache().trim_to(settings().cache_limit / 4).await;
+    } else if !low && was {
+        tracing::info!("media proxy: enough disk space again, caching as usual");
+    }
 }
 
 // ---------- HTTP ----------
@@ -982,6 +1056,16 @@ pub fn parse_range(header: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
 }
 
 async fn send_cached(hash: &str, meta: &Meta, headers: &HeaderMap) -> Response {
+    send_from(Source::File(paths(hash).0), meta, headers).await
+}
+
+enum Source {
+    File(PathBuf),
+    /// Passed straight through (not cached: the disk is low).
+    Memory(Vec<u8>),
+}
+
+async fn send_from(source: Source, meta: &Meta, headers: &HeaderMap) -> Response {
     let base = |b: axum::http::response::Builder| {
         b.header(CONTENT_TYPE, meta.content_type.as_str())
             .header(X_CONTENT_TYPE_OPTIONS, "nosniff")
@@ -1002,7 +1086,6 @@ async fn send_cached(hash: &str, meta: &Meta, headers: &HeaderMap) -> Response {
             .body(Body::empty())
             .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "error"));
     }
-    let (data_path, _) = paths(hash);
     let range = headers
         .get(RANGE)
         .and_then(|v| v.to_str().ok())
@@ -1017,11 +1100,16 @@ async fn send_cached(hash: &str, meta: &Meta, headers: &HeaderMap) -> Response {
             use tokio::io::{AsyncReadExt, AsyncSeekExt};
             let len = end - start + 1;
             let read = async {
-                let mut f = tokio::fs::File::open(&data_path).await?;
-                f.seek(std::io::SeekFrom::Start(start)).await?;
-                let mut buf = vec![0u8; len as usize];
-                f.read_exact(&mut buf).await?;
-                std::io::Result::Ok(buf)
+                match &source {
+                    Source::Memory(body) => Ok(body[start as usize..=end as usize].to_vec()),
+                    Source::File(data_path) => {
+                        let mut f = tokio::fs::File::open(data_path).await?;
+                        f.seek(std::io::SeekFrom::Start(start)).await?;
+                        let mut buf = vec![0u8; len as usize];
+                        f.read_exact(&mut buf).await?;
+                        std::io::Result::Ok(buf)
+                    }
+                }
             };
             match read.await {
                 Ok(buf) => base(Response::builder().status(StatusCode::PARTIAL_CONTENT))
@@ -1032,7 +1120,10 @@ async fn send_cached(hash: &str, meta: &Meta, headers: &HeaderMap) -> Response {
                 Err(_) => plain(StatusCode::NOT_FOUND, "Not found"),
             }
         }
-        None => match tokio::fs::read(&data_path).await {
+        None => match match source {
+            Source::Memory(body) => Ok(body),
+            Source::File(data_path) => tokio::fs::read(&data_path).await,
+        } {
             Ok(buf) => base(Response::builder())
                 .header(CONTENT_LENGTH, buf.len())
                 .body(Body::from(buf))
@@ -1115,6 +1206,11 @@ pub async fn serve(
             STATS
                 .fetched_bytes
                 .fetch_add(f.body.len() as u64, Ordering::Relaxed);
+            if low_space() {
+                STATS.passed_through.fetch_add(1, Ordering::Relaxed);
+                let meta = meta_for(&f);
+                return send_from(Source::Memory(f.body), &meta, &headers).await;
+            }
             match store(&hash, &f).await {
                 Ok(meta) => send_cached(&hash, &meta, &headers).await,
                 Err(e) => {

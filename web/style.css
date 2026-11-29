@@ -215,9 +215,11 @@ dialog .primary { padding: 0 16px; }
 .emoji-grid button:hover { background: var(--raised); }
 .gif-panel { width: 420px; max-width: 92vw; display: flex; flex-direction: column; gap: 8px; }
 .gif-panel input { height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--night); outline: none; }
-.gif-grid { columns: 2; column-gap: 6px; height: 360px; overflow-y: auto; }
-.gif-grid img { width: 100%; border-radius: 6px; margin-bottom: 6px; cursor: pointer; display: block; break-inside: avoid; }
-.gif-grid img:hover { outline: 2px solid var(--ember); }
+/* Two columns that scroll down (CSS columns with a fixed height spill sideways). */
+.gif-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-content: start; align-items: start; height: 360px; overflow-y: auto; }
+.gif-grid > p { grid-column: 1 / -1; }
+.gif-grid img, .gif-grid video { width: 100%; height: auto; border-radius: 6px; cursor: pointer; display: block; background: var(--raised); }
+.gif-grid img:hover, .gif-grid video:hover, .gif-grid .gif-pick:focus-visible { outline: 2px solid var(--ember); }
 .gif-credit { font-size: 11px; color: var(--muted); text-align: right; }
 
 .drop-overlay { position: fixed; inset: 0; z-index: 60; background: #121214cc; display: grid; place-items: center; pointer-events: none; }
@@ -3444,4 +3446,36 @@ dialog.mrt-dialog[open] { display: flex; flex-direction: column; gap: 10px; max-
   .sys-icon { width: 28px; flex-basis: 28px; font-size: 16px; }
   .sys-text { font-size: 14px; }
   .jm-sub { padding-left: 20px; }
+}
+
+/* GIFs play as looping MP4s (GIPHY links in messages, the picker). */
+.embed-gifv { position: relative; display: inline-block; max-width: min(420px, 100%); }
+.embed-gifv video.gifv { max-width: min(420px, 100%); max-height: 320px; border-radius: 8px; border: 1px solid var(--line); display: block; background: var(--raised); cursor: default; }
+.gifv-tag { position: absolute; left: 8px; top: 8px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; font: 700 11px/16px Inter, system-ui, sans-serif; letter-spacing: .04em; pointer-events: none; }
+
+/* Server status → Storage (storage.js) */
+.st-section { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.st-section h3 { margin: 4px 0 0; }
+.st-disk { display: flex; flex-direction: column; gap: 6px; }
+.st-bar { height: 12px; border-radius: 999px; background: var(--night); border: 1px solid var(--line); overflow: hidden; }
+.st-bar-used { height: 100%; background: var(--vacant); border-radius: 999px; }
+.st-bar.warn .st-bar-used { background: var(--glow); }
+.st-bar.bad .st-bar-used { background: var(--occupied); }
+.st-kinds { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.st-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.st-banner { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+.st-banner.warn { background: rgba(255, 179, 71, .1); border: 1px solid rgba(255, 179, 71, .45); color: #ffd38a; }
+.st-banner.bad { background: rgba(239, 68, 68, .12); border: 1px solid rgba(239, 68, 68, .55); color: #fca5a5; }
+.st-banner span { color: var(--text); opacity: .9; }
+.st-banner-wrap { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-bottom: 10px; }
+.st-top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.st-top-list { border: 1px solid var(--line); border-radius: 12px; background: var(--night); padding: 10px 12px; min-width: 0; }
+.st-top-list h4 { margin: 0 0 6px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.st-top-list ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.st-top-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; }
+.st-top-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-top-size { font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .st-top-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-top-list li .muted { display: none; }
 }

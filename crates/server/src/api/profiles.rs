@@ -168,6 +168,8 @@ async fn replace_image(
 }
 
 async fn upload(st: &AppState, user_id: i64, kind: &str, mut form: Multipart) -> AppResult<()> {
+    // The disk is nearly full: uploads pause (storage.rs).
+    crate::storage::check_upload_space()?;
     let limit = if kind == "banner" {
         MAX_BANNER_BYTES
     } else {
@@ -204,6 +206,7 @@ async fn upload(st: &AppState, user_id: i64, kind: &str, mut form: Multipart) ->
         tokio::fs::write(st.config.upload_dir.join(&key), &data)
             .await
             .map_err(|e| anyhow::anyhow!("saving upload: {e}"))?;
+        crate::storage::note_written(data.len() as u64);
         sqlx::query(
             "INSERT INTO profile_files (storage_key, user_id, filename, content_type)
              VALUES ($1, $2, $3, $4)",

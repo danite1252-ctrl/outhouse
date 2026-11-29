@@ -12,13 +12,18 @@ Refusals:  /page.html (text/html), /evil.svg (image/svg+xml), /svg-as-png
            (Content-Length 40 MB), /redirect-private (302 to the LiveKit
            mock on 127.0.0.1:8098, which isn't an allowed origin),
            /redirect-loop (redirects forever), /redirect-ok (302 to /ok.png)
-GIPHY:     /v1/gifs/trending and /v1/gifs/search?q=… (needs api_key)
+GIPHY:     /v1/gifs/trending and /v1/gifs/search?q=… (needs api_key), and
+           GIPHY-style renditions /media/<id>/{200w.gif, 200w.mp4, 200w.webp,
+           200w_s.gif, giphy.gif, giphy.mp4, giphy_s.gif, giphy-downsized-medium.gif}
+           (the MP4/WebP/GIF from ci/fixtures/, made from the same frames, so
+           the storage test can compare their sizes)
 Test hooks: /__hits?path=/ok.png counts requests for a path; /__last gives
            the headers of the last request (no cookies, referer or client
            address must reach here).
 """
 
 import json
+import os
 import struct
 import sys
 import zlib
@@ -85,11 +90,33 @@ def gif(colour, w=40, h=30):
     return head + loop + frame(0) + frame(3) + b"\x3b"
 
 
-def giphy_item(gid, title, host):
-    still = f"http://{host}/gifs/{gid}.gif"
-    return {"id": gid, "title": title, "images": {
-        "fixed_width": {"url": still, "width": "200", "height": "150"},
-        "downsized_medium": {"url": still + "?full=1", "width": "480", "height": "360"}}}
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+
+def fixture(name):
+    with open(os.path.join(FIXTURES, name), "rb") as f:
+        return f.read()
+
+
+# One animation in three formats (ffmpeg, 200x150, 2 s): a real VP9 MP4
+# (plays in the test's Chromium), an animated WebP and the GIF.
+CLIP_MP4 = fixture("gif-clip.mp4")
+CLIP_WEBP = fixture("gif-clip.webp")
+CLIP_GIF = fixture("gif-clip.gif")
+CLIP_STILL = fixture("gif-clip-still.gif")
+
+
+def giphy_id(k):
+    return f"mock{k}Gif{k.upper()}1"
+
+
+def giphy_item(k, title, host):
+    base = f"http://{host}/media/{giphy_id(k)}"
+    return {"id": giphy_id(k), "title": title, "images": {
+        "fixed_width": {"url": f"{base}/200w.gif", "mp4": f"{base}/200w.mp4", "webp": f"{base}/200w.webp", "width": "200", "height": "150"},
+        "fixed_width_still": {"url": f"{base}/200w_s.gif", "width": "200", "height": "150"},
+        "downsized_medium": {"url": f"{base}/giphy-downsized-medium.gif", "width": "200", "height": "150"},
+        "original": {"url": f"{base}/giphy.gif", "mp4": f"{base}/giphy.mp4", "width": "200", "height": "150"}}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -134,6 +161,21 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/gifs/") and p.endswith(".gif"):
             name = p[len("/gifs/"):-4]
             return self.send(200, gif(GIF_COLOURS.get(name, (200, 200, 200))), "image/gif")
+        if p.startswith("/media/"):
+            parts = p.split("/")
+            if len(parts) == 4:
+                gid, name = parts[2], parts[3]
+                k = gid[4:5] if gid.startswith("mock") else ""
+                if name == "200w.gif":
+                    return self.send(200, gif(GIF_COLOURS.get(k, (200, 200, 200))), "image/gif")
+                if name in ("200w.mp4", "giphy.mp4"):
+                    return self.send(200, CLIP_MP4, "video/mp4")
+                if name == "200w.webp":
+                    return self.send(200, CLIP_WEBP, "image/webp")
+                if name in ("200w_s.gif", "giphy_s.gif"):
+                    return self.send(200, CLIP_STILL, "image/gif")
+                if name in ("giphy.gif", "giphy-downsized-medium.gif"):
+                    return self.send(200, CLIP_GIF, "image/gif")
         if p == "/page.html":
             return self.send(200, HTML, "text/html; charset=utf-8")
         if p == "/evil.svg":

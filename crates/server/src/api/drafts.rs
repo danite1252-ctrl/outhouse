@@ -93,6 +93,7 @@ pub async fn upload(
     let access = channel_access(&st.db, channel_id, user.id).await?;
     access.require(p::SEND_MESSAGES | p::ATTACH_FILES)?;
     check_dm_blocks(&st, &access, user.id).await?;
+    crate::storage::check_upload_space()?;
     // 25 MB, or more in a Golden Outhouse / a Golden Throne member's DMs;
     // refused before reading when the request says it's bigger.
     let dm = access.channel.guild_id == outhouse_common::models::DM_GUILD;
@@ -158,6 +159,9 @@ pub async fn upload(
             .map_err(|_| AppError::BadRequest("That thread is gone.".into()))?;
     }
     let content_type = guess_content_type(&filename).to_string();
+    // Photos lose their EXIF (GPS) and are turned upright (photos.rs), before
+    // the detector sees them.
+    let data = crate::photos::prepare(data).await;
     let key = auth::random_code(24, KEY_ALPHABET);
     tokio::fs::create_dir_all(&st.config.upload_dir)
         .await
@@ -165,6 +169,7 @@ pub async fn upload(
     tokio::fs::write(st.config.upload_dir.join(&key), &data)
         .await
         .map_err(|e| anyhow::anyhow!("saving upload: {e}"))?;
+    crate::storage::note_written(data.len() as u64);
     let row = sqlx::query_as::<_, DraftRow>(
         "INSERT INTO message_drafts (id, user_id, channel_id, thread_id, storage_key, filename,
                                      content_type, size, expires_at)

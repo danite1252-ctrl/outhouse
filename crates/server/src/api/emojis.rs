@@ -386,6 +386,8 @@ pub async fn create(
     member_ctx(&st.db, guild_id, user.id)
         .await?
         .require(p::MANAGE_GUILD)?;
+    // The disk is nearly full: uploads pause (storage.rs).
+    crate::storage::check_upload_space()?;
     let mut name = String::new();
     let mut data: Option<axum::body::Bytes> = None;
     while let Some(field) = form.next_field().await.map_err(bad)? {
@@ -423,6 +425,7 @@ pub async fn create(
     tokio::fs::write(st.config.upload_dir.join(&key), &data)
         .await
         .map_err(|e| anyhow::anyhow!("saving emoji: {e}"))?;
+    crate::storage::note_written(data.len() as u64);
     let id = st.ids.next_id();
     let inserted = sqlx::query(
         "INSERT INTO emojis (id, guild_id, name, storage_key, content_type, animated, creator_id)

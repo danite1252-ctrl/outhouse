@@ -216,8 +216,10 @@ function highlighted(text, terms) {
 function messageCard(m, { terms = null, showChannel = false, unpin = false } = {}) {
   const ch = state.channels.find((c) => c.id === m.channel_id);
   const image = m.attachments.find((a) => a.content_type.startsWith("image/")) ?? null;
-  const imageEmbed = !image ? m.embeds.find((e) => e.kind === "image") : null;
+  const imageEmbed = !image ? m.embeds.find((e) => e.kind === "image" || e.kind === "gifv") : null;
   const imageOnly = imageEmbed && m.content.trim() === imageEmbed.url;
+  // A GIF's card shows its first frame.
+  const embedPic = imageEmbed?.kind === "gifv" ? imageEmbed.thumbnail_url : imageEmbed?.image_url;
   const others = m.attachments.length - (image ? 1 : 0);
   const node = el("div", { class: "sp-card", role: "button", tabindex: "0", "data-id": m.id, onclick: () => jumpToMessage(m.channel_id, m.id) },
     el("div", { class: "sp-meta" },
@@ -228,7 +230,7 @@ function messageCard(m, { terms = null, showChannel = false, unpin = false } = {
       unpin ? el("button", { class: "sp-x", title: "Unpin", "aria-label": "Unpin", onclick: (e) => { e.stopPropagation(); togglePin(m); } }, "✕") : null),
     m.content && !imageOnly ? el("div", { class: "sp-text" }, terms ? highlighted(m.content, terms) : renderText(m.content)) : null,
     m.event ? el("div", { class: "sp-text muted" }, `📅 ${m.event.title}`) : null,
-    image || localMedia(imageEmbed?.image_url) ? el("img", { class: "sp-thumb", src: image ? image.url : imageEmbed.image_url, alt: "", loading: "lazy" }) : null,
+    image || localMedia(embedPic) ? el("img", { class: "sp-thumb", src: image ? image.url : embedPic, alt: "", loading: "lazy" }) : null,
     others > 0 ? el("div", { class: "sp-files" }, `📎 ${others} file${others === 1 ? "" : "s"}`) : null);
   node.addEventListener("keydown", (e) => { if (e.key === "Enter") node.click(); });
   return node;

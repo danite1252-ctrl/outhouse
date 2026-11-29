@@ -44,6 +44,9 @@ pub enum AppError {
     /// An upload over the size allowed here (413), with a reason to show.
     #[error("{0}")]
     TooLarge(String),
+    /// The disk is nearly full, so uploads are paused (507; storage.rs).
+    #[error("{0}")]
+    InsufficientStorage(String),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error(transparent)]
@@ -65,6 +68,7 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             AppError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             AppError::Gone(_) => StatusCode::GONE,
+            AppError::InsufficientStorage(_) => StatusCode::INSUFFICIENT_STORAGE,
             AppError::Db(_) | AppError::Other(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -79,6 +83,13 @@ impl IntoResponse for AppError {
             return (
                 status,
                 Json(json!({ "error": message, "code": "age_restricted" })),
+            )
+                .into_response();
+        }
+        if matches!(self, AppError::InsufficientStorage(_)) {
+            return (
+                status,
+                Json(json!({ "error": message, "code": "storage_full" })),
             )
                 .into_response();
         }

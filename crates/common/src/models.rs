@@ -1148,10 +1148,21 @@ pub struct Gif {
     pub title: String,
     /// Small animated preview for the picker.
     pub preview_url: String,
-    /// The GIF to post.
+    /// The GIF to post (GIPHY's link: it becomes the message, which shows
+    /// it as a looping video, like Discord).
     pub url: String,
     pub width: u32,
     pub height: u32,
+    /// The picker's preview as MP4 (a fraction of the GIF's size), played
+    /// in a muted looping `<video>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_mp4: Option<String>,
+    /// The preview as animated WebP, if there's no MP4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_webp: Option<String>,
+    /// The first frame (for people who ask for less motion, and the poster).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_url: Option<String>,
 }
 
 /// A webhook (only shown to people who can manage webhooks: the token is

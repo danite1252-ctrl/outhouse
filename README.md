@@ -263,6 +263,91 @@ uploads can hit `ProxyTimeout` (300 is recommended); Caddy has no body
 limit by default. Bigger files also mean the upload folder (and backups)
 grow faster: keep an eye on disk space.
 
+## Storage
+Outhouse works like Discord here: **no storage quotas per outhouse or person,
+nothing of anyone's is deleted to make room, and pictures keep their full
+resolution.** What it adds is a way to see the disk filling up in time, and a
+safety stop so a full disk never takes the whole server down.
+
+**What grows**
+- Uploaded files in `UPLOAD_DIR`: message attachments and voice messages,
+  avatars, banners and outhouse pictures, emoji, stickers, soundboard and
+  personal sounds, and files waiting to be sent (drafts).
+- The Postgres database (messages, embeds, logs).
+- Backups (`deploy/backup.sh`, in `~/outhouse-backups`, usually on the same
+  disk): the newest 14 are kept.
+
+**What's cached** (and can be thrown away at any time): the media proxy's
+copies of pictures from other sites (`UPLOAD_DIR/.media-cache`, at most
+`MEDIA_PROXY_CACHE_MB`, oldest first after `MEDIA_PROXY_MAX_AGE_DAYS`; not
+backed up), and still frames of animated avatars (`<key>.still`, remade when
+needed).
+
+**What's cleaned up automatically**: files nobody sent go an hour after they
+were added; a file goes once no message, avatar, emoji, sticker or sound uses
+it any more (deleting a message, replacing an avatar); the media cache by age
+and size; police hand-over packages after their link is used or expires.
+Safety evidence stays until its report is closed (child-safety evidence until
+it's released).
+
+**Storing the same thing in less space** (nobody notices):
+- GIFs from the GIF picker play as small looping MP4s, like Discord: the
+  picker shows GIPHY's MP4 previews and a posted GIPHY link plays its MP4
+  (`<video autoplay loop muted playsinline>`, the first frame as poster; with
+  "reduce motion" on, the still shows until hovered or tapped). The message
+  still stores the GIPHY link, and older messages with `.gif` links are shown
+  as MP4 too. Measured on real GIPHY GIFs: 9.4 MB of `.gif` → 1.6 MB of MP4
+  (83% less; the 200 px previews 4.9 MB → 0.8 MB). GIF files people upload
+  themselves stay as they are.
+- Uploaded JPEG and PNG photos lose their hidden metadata (EXIF: above all
+  the GPS location, camera serial numbers, embedded thumbnails; in PNGs the
+  EXIF and XMP chunks) and sideways phone photos are turned upright. JPEGs over 2 MB are
+  re-encoded at quality 90 only when that makes them at least 30% smaller;
+  the pixel size never changes and colour profiles are kept. This happens
+  before the file is saved, scanned or hashed, so the stored file is what a
+  report refers to. GIFs, WebP, animated pictures and other files are left as
+  they are. Server status → Storage shows how much it saved.
+
+**Seeing it**: User settings → SITE OWNER → Server status → **Storage**: the
+disk (total, used, free), the database, everything uploaded (added up from
+the database every 10 minutes, by kind), the media cache, the backups folder
+(from backup.sh's status file), growth in the last 7 and 30 days and "at this
+rate the disk is full in about N months". **Show biggest users of space**
+lists the 10 outhouses and 10 people with the most stored (noted in the Safety
+log, like other looks at people).
+
+**Alerts**: when free space drops under 20% or 10 GB (warning), then 10% or
+7 GB (very low), whichever comes first, and when uploads pause, the site
+owner gets one alert per crossing: a push notification, the same ntfy /
+webhook as `deploy/healthcheck.sh` (`ALERT_NTFY_URL`, `ALERT_WEBHOOK_URL`) and
+an email (when email is set up). It's logged in the Safety log, re-arms once
+space has recovered (with a small margin, so it doesn't flap) and sends an
+"all clear". SITE OWNER pages show an amber or red banner meanwhile.
+
+**Safety stop**: under 5 GB free, new uploads (files, voice messages,
+avatars and banners, emoji, stickers, sounds) are refused with *"The server is
+nearly out of space, so uploads are paused for now. Messages still work."*
+(HTTP 507). Text chat, voice, reactions and everything else carry on, and
+uploads start again by themselves once there's space. Safety evidence, police
+hand-over packages and backups are never stopped. The media proxy stops
+adding to its cache (pictures are passed straight through) and trims it to a
+quarter. The check reads a cached disk reading (every 30 s, and straight
+after big writes), so it costs nothing per request.
+
+| Setting | Default | |
+|---|---|---|
+| `STORAGE_WARN_PCT` / `STORAGE_WARN_GB` | 20 / 10 | first alert (whichever comes first) |
+| `STORAGE_CRIT_PCT` / `STORAGE_CRIT_GB` | 10 / 7 | second alert |
+| `STORAGE_MIN_FREE_GB` | 5 | uploads pause below this |
+| `MEDIA_PROXY_CACHE_MB` / `MEDIA_PROXY_MAX_AGE_DAYS` | 2048 / 30 | the media cache |
+
+**Moving to the cloud later**: everything uploaded is a file named by its
+random key in one folder, and the database already knows each file's size,
+so the files could move to S3-compatible object storage (Backblaze B2,
+Cloudflare R2, Wasabi, MinIO) behind the same `/files/...` links without
+changing messages. That isn't built yet; until then a bigger disk (or moving
+`UPLOAD_DIR` onto one) is the way to grow.
+
 ## Desktop app (Windows)
 See [desktop/README.md](desktop/README.md): push to talk that works in game, notifications and a tray icon.
 

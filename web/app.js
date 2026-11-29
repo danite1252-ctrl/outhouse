@@ -1211,6 +1211,14 @@ function renderEmbeds(m) {
       const src = localMedia(e.image_url);
       return src ? el("div", { class: "embed-image" }, el("img", { src, alt: "", loading: "lazy", onclick: () => openLightbox(src) })) : null;
     }
+    if (e.kind === "gifv") {
+      // A GIPHY GIF: its MP4, looping and muted, the first frame as poster.
+      const src = localMedia(e.image_url);
+      if (!src) return null;
+      const v = loopingVideo(src, localMedia(e.thumbnail_url), { label: "GIF" });
+      if (prefersLessMotion()) v.addEventListener("click", () => (v.paused ? v.play().catch(() => {}) : v.pause()));
+      return el("div", { class: "embed-image embed-gifv" }, v, el("span", { class: "gifv-tag", "aria-hidden": "true" }, "GIF"));
+    }
     if (e.kind === "video") {
       const src = localMedia(e.image_url);
       return src ? el("div", { class: "embed-image" }, el("video", { src, controls: true, preload: "metadata", playsinline: true })) : null;
@@ -1323,7 +1331,7 @@ function renderMessages() {
     const grouped = prev && !m.reply_to && !m.ephemeral && !prev.ephemeral && !m.interaction && !m.event && !prev.event && !m.poll && !prev.poll && !m.lfg && !prev.lfg && !prev.thread && prev.author_id === m.author_id && prev.author_display_name === m.author_display_name &&
       new Date(m.created_at) - new Date(prev.created_at) < 5 * 60 * 1000;
     const colour = memberColour(m.author_id);
-    const imageOnly = m.embeds.length === 1 && m.embeds[0].kind === "image" && m.content.trim() === m.embeds[0].url;
+    const imageOnly = m.embeds.length === 1 && ["image", "gifv"].includes(m.embeds[0].kind) && m.content.trim() === m.embeds[0].url;
     const jumbo = /^(\s*<:[a-z0-9_]{2,32}:\d+>\s*){1,10}$/.test(m.content);
     const editing = state.editingId === m.id;
     // Bot buttons and menus, ephemeral replies and automod's "Filtered" cover (components.js).
@@ -1690,7 +1698,7 @@ function startDraft(file, channelId, threadId, onChange) {
       // Sent with the message instead (the old way). Say why if it's
       // something the person can do something about.
       d.state = "failed";
-      if (!d.removed && [400, 403, 429].includes(xhr.status) && body?.error) toast(body.error);
+      if (!d.removed && [400, 403, 429, 507].includes(xhr.status) && body?.error) toast(body.error);
     }
     draftChanged(d);
   };
@@ -1957,6 +1965,39 @@ $("emoji-btn").addEventListener("click", (e) => {
   }, { forText: true });
 });
 
+// GIFs play as small looping MP4s (like Discord): a fraction of a .gif's
+// size. People who ask for less motion see the first frame until they
+// hover or focus it (or tap, on a posted GIF).
+const prefersLessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function loopingVideo(src, poster, { label = "GIF", cls = "", onclick = null, width = 0, height = 0 } = {}) {
+  const still = prefersLessMotion();
+  const v = el("video", { class: `gifv ${cls}`.trim(), src, poster: poster || undefined, loop: true, muted: true, playsinline: true,
+    autoplay: !still, preload: still ? "none" : "auto", disablepictureinpicture: true, "aria-label": label, title: label,
+    tabindex: onclick ? "0" : undefined, width: width || undefined, height: height || undefined, onclick });
+  v.muted = true; // the attribute alone isn't enough for autoplay everywhere
+  if (still) {
+    const play = () => v.play().catch(() => {});
+    const stop = () => { v.pause(); v.currentTime = 0; };
+    v.addEventListener("mouseenter", play);
+    v.addEventListener("focus", play);
+    v.addEventListener("mouseleave", stop);
+    v.addEventListener("blur", stop);
+  }
+  return v;
+}
+
+function gifPreview(g, pick) {
+  const onKey = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+  if (g.preview_mp4) {
+    const v = loopingVideo(g.preview_mp4, g.still_url, { label: g.title || "GIF", cls: "gif-pick", onclick: pick, width: g.width, height: g.height });
+    v.addEventListener("keydown", onKey);
+    return v;
+  }
+  const src = prefersLessMotion() && g.still_url ? g.still_url : (g.preview_webp || g.preview_url);
+  return el("img", { class: "gif-pick", src, alt: g.title, title: g.title, loading: "lazy", tabindex: "0", onclick: pick, onkeydown: onKey });
+}
+
 $("gif-btn").addEventListener("click", (e) => {
   if (popover) return closePopover();
   if (!state.channelId) return;
@@ -1966,11 +2007,8 @@ $("gif-btn").addEventListener("click", (e) => {
   const load = async (q) => {
     try {
       const gifs = await api("GET", `/api/gifs${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-      grid.replaceChildren(...(gifs.length ? gifs.map((g) =>
-        el("img", { src: g.preview_url, alt: g.title, title: g.title, loading: "lazy", onclick: () => {
-          closePopover();
-          sendMessage(g.url).catch((err) => toast(err.message));
-        } })) : [el("p", { class: "muted" }, "No GIFs found.")]));
+      const send = (g) => { closePopover(); sendMessage(g.url).catch((err) => toast(err.message)); };
+      grid.replaceChildren(...(gifs.length ? gifs.map((g) => gifPreview(g, () => send(g))) : [el("p", { class: "muted" }, "No GIFs found.")]));
     } catch (err) {
       grid.replaceChildren(el("p", { class: "muted" }, err.message));
     }

@@ -17,7 +17,7 @@ mod feeds;
 mod folders;
 mod forward;
 pub mod friends;
-mod gifs;
+pub(crate) mod gifs;
 pub mod guild_info;
 pub mod guilds;
 pub mod invites;
@@ -753,6 +753,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/safety/guilds/{id}/family", put(safety::set_family))
         .route("/api/safety/digest", get(safety::digest))
         .route("/api/safety/server-status", get(outhouses::server_status))
+        // Disk space (site owner): Server status → Storage (storage.rs).
+        .route("/api/safety/storage", get(crate::storage::status))
+        .route("/api/safety/storage/top", get(crate::storage::top))
+        .route(
+            "/api/safety/storage/test-disk",
+            post(crate::storage::test_disk),
+        )
         .route("/api/safety/outhouses", get(outhouses::list))
         .route("/api/safety/outhouses/{id}", get(outhouses::get))
         .route(

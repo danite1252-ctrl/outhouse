@@ -52,10 +52,17 @@ json_string() {
 # write_status OK(true|false) FILE SIZE OFFSITE MESSAGE
 write_status() {
   mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null || true
+  # The backups folder's size and count, for Server status → Storage (the
+  # server can't see this folder itself).
+  local dir_bytes kept
+  dir_bytes=$(du -sb "$BACKUP_DIR" 2>/dev/null | cut -f1) || true
+  kept=$(find "$BACKUP_DIR" -maxdepth 1 -name 'outhouse-*.tgz' 2>/dev/null | wc -l) || true
+  [[ "$dir_bytes" =~ ^[0-9]+$ ]] || dir_bytes=null
+  [[ "$kept" =~ ^[0-9]+$ ]] || kept=null
   {
     printf '{"time":%s,"ok":%s,"file":%s,"size":%s,' \
       "$(json_string "$(date -Iseconds)")" "$1" "$(json_string "$2")" "$(json_string "$3")"
-    printf '"offsite":%s,"message":%s}\n' "$(json_string "$4")" "$(json_string "$5")"
+    printf '"offsite":%s,"message":%s,"dir_bytes":%s,"kept":%s}\n' "$(json_string "$4")" "$(json_string "$5")" "$dir_bytes" "$kept"
   } > "$STATUS_FILE.tmp" 2>/dev/null && mv "$STATUS_FILE.tmp" "$STATUS_FILE" \
     || echo "(couldn't write $STATUS_FILE)"
 }

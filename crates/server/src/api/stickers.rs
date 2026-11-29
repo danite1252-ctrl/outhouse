@@ -212,6 +212,8 @@ pub async fn create(
     member_ctx(&st.db, guild_id, user.id)
         .await?
         .require(p::MANAGE_GUILD)?;
+    // The disk is nearly full: uploads pause (storage.rs).
+    crate::storage::check_upload_space()?;
     let mut name = String::new();
     let mut emoji = String::new();
     let mut description = String::new();
@@ -256,6 +258,7 @@ pub async fn create(
     tokio::fs::write(st.config.upload_dir.join(&key), &data)
         .await
         .map_err(|e| anyhow::anyhow!("saving sticker: {e}"))?;
+    crate::storage::note_written(data.len() as u64);
     let id = st.ids.next_id();
     let inserted = sqlx::query(
         "INSERT INTO stickers

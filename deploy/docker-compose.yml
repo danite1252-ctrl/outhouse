@@ -43,6 +43,13 @@ services:
       # The media proxy's disk cache (UPLOAD_DIR/.media-cache; not backed up).
       MEDIA_PROXY_CACHE_MB: ${MEDIA_PROXY_CACHE_MB:-2048}
       MEDIA_PROXY_MAX_AGE_DAYS: ${MEDIA_PROXY_MAX_AGE_DAYS:-30}
+      # Disk space (README "Storage"): alerts under these amounts free (percent or
+      # GB, whichever comes first), and new uploads pause under STORAGE_MIN_FREE_GB.
+      STORAGE_WARN_PCT: ${STORAGE_WARN_PCT:-20}
+      STORAGE_CRIT_PCT: ${STORAGE_CRIT_PCT:-10}
+      STORAGE_WARN_GB: ${STORAGE_WARN_GB:-10}
+      STORAGE_CRIT_GB: ${STORAGE_CRIT_GB:-7}
+      STORAGE_MIN_FREE_GB: ${STORAGE_MIN_FREE_GB:-5}
       # Who can make accounts: open (default), invite or closed. See README "Security checks".
       REGISTRATION: ${REGISTRATION:-open}
       # Proxies whose X-Forwarded-For is believed (blank = this machine, LAN and Docker networks).

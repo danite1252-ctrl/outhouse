@@ -125,6 +125,10 @@ def all_loaded(sel):
       return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }})()"""
 
 
+GIFS_READY = """(() => { const v = [...document.querySelectorAll('.gif-grid video.gif-pick')];
+  return v.length === 6 && v.every((x) => x.readyState >= 2); })()"""
+
+
 def shot(pg, name):
     pg.screenshot(path=f"{SHOTS}/{name}.png")
 
@@ -196,13 +200,14 @@ def check(kind, label):
     else:
         pg.click("#gif-btn")
     pg.wait_for_selector(".gif-panel", timeout=5000)
-    until(pg, all_loaded(".gif-grid img"), what="GIF previews")
-    gsrcs = pg.evaluate("[...document.querySelectorAll('.gif-grid img')].map((n) => n.getAttribute('src'))")
-    assert len(gsrcs) == 6 and all(s.startswith("/api/media/") for s in gsrcs), gsrcs
+    # Previews are looping MP4s (like Discord), their posters the first frame.
+    until(pg, GIFS_READY, what="GIF previews")
+    gsrcs = pg.evaluate("[...document.querySelectorAll('.gif-grid .gif-pick')].flatMap((n) => [n.getAttribute('src'), n.getAttribute('poster')].filter(Boolean))")
+    assert len(gsrcs) == 12 and all(s.startswith("/api/media/") for s in gsrcs), gsrcs
     assert "Powered by GIPHY" in pg.inner_text(".gif-panel")
     pg.fill(".gif-panel input", "murloc")
-    until(pg, "[...document.querySelectorAll('.gif-grid img')].some((i) => (i.title || '').startsWith('murloc'))", what="GIF search results")
-    until(pg, all_loaded(".gif-grid img"), what="GIF search previews")
+    until(pg, "[...document.querySelectorAll('.gif-grid .gif-pick')].some((i) => (i.title || '').startsWith('murloc'))", what="GIF search results")
+    until(pg, GIFS_READY, what="GIF search previews")
     pg.wait_for_timeout(300)
     shot(pg, f"C0-{label}-gif-picker")
     pg.keyboard.press("Escape")

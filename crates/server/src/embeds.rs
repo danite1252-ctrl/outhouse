@@ -57,6 +57,11 @@ pub fn spawn_previews(
     tokio::spawn(async move {
         let mut embeds = Vec::new();
         for url in urls {
+            // GIPHY links: a looping MP4 (like Discord), no fetch needed.
+            if let Some(e) = crate::api::gifs::gifv_embed(&url) {
+                embeds.push(e);
+                continue;
+            }
             // WoW sites get their own cards (and one even if the fetch fails).
             if let Some((parsed, site)) = Url::parse(&url)
                 .ok()

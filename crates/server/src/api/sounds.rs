@@ -580,6 +580,8 @@ fn check_length(data: &[u8], content_type: &str, max_ms: u32) -> AppResult<u32> 
 }
 
 async fn save_file(st: &AppState, data: &[u8]) -> AppResult<String> {
+    // The disk is nearly full: uploads pause (storage.rs).
+    crate::storage::check_upload_space()?;
     let key = auth::random_code(24, KEY_ALPHABET);
     tokio::fs::create_dir_all(&st.config.upload_dir)
         .await
@@ -587,6 +589,7 @@ async fn save_file(st: &AppState, data: &[u8]) -> AppResult<String> {
     tokio::fs::write(st.config.upload_dir.join(&key), data)
         .await
         .map_err(|e| anyhow::anyhow!("saving sound: {e}"))?;
+    crate::storage::note_written(data.len() as u64);
     Ok(key)
 }
 

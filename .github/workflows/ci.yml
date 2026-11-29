@@ -154,12 +154,13 @@ jobs:
           node --check web/transfers.js
           node --check web/joinmsg.js
           node --check web/premium.js
+          node --check web/storage.js
           node --check web/bots/dice-bot.mjs
       - name: Deploy scripts check (bash -n + shellcheck)
         run: |
           command -v shellcheck >/dev/null || sudo -n apt-get install -y -qq shellcheck >/dev/null \
             || { echo "::error::shellcheck isn't installed (deploy/ci-runner/setup-linux-runner.sh installs it)"; exit 1; }
-          for f in deploy/*.sh deploy/ci-runner/*.sh ci/smoke.sh ci/media_proxy_test.sh ci/staff_test.sh ci/rename_test.sh ci/categories_test.sh ci/premium_test.sh ci/runner-cleanup.sh; do bash -n "$f"; done
+          for f in deploy/*.sh deploy/ci-runner/*.sh ci/smoke.sh ci/media_proxy_test.sh ci/staff_test.sh ci/rename_test.sh ci/categories_test.sh ci/premium_test.sh ci/storage_test.sh ci/runner-cleanup.sh; do bash -n "$f"; done
           shellcheck -S warning deploy/backup.sh deploy/evidence-handover.sh deploy/healthcheck.sh deploy/setup.sh deploy/restore.sh deploy/security-scan.sh ci/zap.sh \
             ci/runner-cleanup.sh deploy/ci-runner/*.sh
       - name: Workflow check (actionlint)
@@ -229,6 +230,11 @@ jobs:
           GIPHY_API_URL: http://127.0.0.1:8094
           MEDIA_PROXY_ALLOW_ORIGINS: http://127.0.0.1:8094
           MEDIA_PROXY_CACHE_DIR: /tmp/outhouse-media-cache
+          # Storage: a healthy pretend disk (the runner's own may be fuller), and the hook
+          # ci/ui_storage.py uses to make it look nearly full.
+          OUTHOUSE_TEST_HOOKS: "1"
+          STORAGE_FAKE_TOTAL_GB: "250"
+          STORAGE_FAKE_FREE_GB: "160"
           # Carol is the site owner here (smoke-test users came first).
           SITE_OWNER: carolui
           # The image detector sidecar (test mode) started above.
@@ -290,6 +296,7 @@ jobs:
           python ci/ui_premium.py
           python ci/csp_test.py
           python ci/ui_media_proxy.py
+          python ci/ui_storage.py
           python ci/apk_update_ui_test.py
       - uses: actions/upload-artifact@v4
         if: always()

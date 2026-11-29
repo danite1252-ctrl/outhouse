@@ -242,6 +242,8 @@ async function loadSafetySummary() {
   state.safety.owner = owner;
   // Site staff (staff.js draws their pages): tier, permissions, active.
   state.safety.staff = owner ? null : who?.staff || null;
+  // A disk-space warning for the SITE OWNER banner (storage.js).
+  state.safety.storage = owner ? who?.storage || null : null;
   if (reportsAccess()) {
     const c = await api("GET", "/api/safety/summary").catch(() => null);
     if (c) Object.assign(state.safety, { open: c.open, urgent: c.urgent, inReview: c.in_review });

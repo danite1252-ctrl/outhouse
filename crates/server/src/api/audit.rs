@@ -143,6 +143,12 @@ pub struct BackupStatus {
     pub offsite: Option<String>,
     #[serde(default)]
     pub message: Option<String>,
+    /// Everything in the backups folder (backup.sh), bytes.
+    #[serde(default)]
+    pub dir_bytes: Option<u64>,
+    /// How many backups it holds.
+    #[serde(default)]
+    pub kept: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -341,6 +347,10 @@ pub struct SiteOwner {
     pub site_owner: bool,
     /// Site staff: tier, permissions, whether they work in this session.
     pub staff: Option<serde_json::Value>,
+    /// The site owner only: a disk-space warning for the SITE OWNER banner
+    /// (storage.rs); None when all is well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<serde_json::Value>,
 }
 
 /// `GET /api/users/@me/site-owner`: lets the app decide whether to show the
@@ -355,6 +365,11 @@ pub async fn site_owner(
         .to_string();
     let owner = is_site_owner(&st.db, user.id).await?;
     Ok(Json(SiteOwner {
+        storage: if owner {
+            crate::storage::banner_json()
+        } else {
+            None
+        },
         site_owner: owner,
         staff: if owner || user.bot {
             None

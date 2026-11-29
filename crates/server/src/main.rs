@@ -20,9 +20,11 @@ mod mail;
 mod media;
 mod media_proxy;
 mod perms;
+mod photos;
 mod push;
 mod security;
 mod state;
+mod storage;
 mod timetag;
 mod twofa;
 mod wowhead;
@@ -124,6 +126,8 @@ async fn main() -> anyhow::Result<()> {
     }
     api::premium::spawn_sweeper(state.clone());
     api::premium::spawn_animated_check(state.clone());
+    // Disk space: levels, alerts, the upload pause, what's stored (storage.rs).
+    storage::spawn_monitor(state.clone());
     // `/` is the welcome page (it sends signed-in people and the apps on to
     // `/app`); `/app` and `/login` are the web client. Everything else is a
     // plain file from the web folder.
