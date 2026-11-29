@@ -4045,7 +4045,13 @@ with sync_playwright() as p:
     op.wait_for_selector("dialog.safety-console .sc-ipm-count:has-text('same-IP hint')")
     # The inbox can redraw just after it opens (live report events): a locator
     # finds the row again instead of holding on to the replaced one.
-    op.locator("dialog.safety-console .sc-row.ipm:has-text('Gareth')").first.scroll_into_view_if_needed(timeout=10000)
+    # A redraw can also land mid-scroll ("not attached"): scroll the row as it
+    # is now, from the page, until it holds.
+    until_true = time.time() + 10
+    while not op.evaluate("""(() => { const r = [...document.querySelectorAll("dialog.safety-console .sc-row.ipm")].find((x) => x.textContent.includes("Gareth"));
+        if (!r) return false; r.scrollIntoView({ block: "center" }); return true; })()"""):
+        assert time.time() < until_true, "Gareth's same-IP row went away"
+        op.wait_for_timeout(200)
     op.wait_for_timeout(300)
     op.screenshot(path=f"{SHOTS}/3520-ip-match-in-inbox.png")
     op.click("dialog.safety-console .sc-row.ipm:has-text('Gareth')")
