@@ -202,6 +202,14 @@ say "Building and starting Outhouse (the first build takes a few minutes)..."
 $DOCKER compose up -d --build
 # LiveKit only reads its settings at start-up.
 $DOCKER compose restart livekit >/dev/null
+# Tidy up after the build: every deploy leaves old image versions and build
+# cache behind (they once reached 40 GB). Keep the newest 5 GB of cache so
+# the next deploy stays quick; never touches the database, uploads or the
+# running containers.
+$DOCKER image prune -f >/dev/null 2>&1 || true
+$DOCKER builder prune -f --reserved-space 5GB >/dev/null 2>&1 \
+  || $DOCKER builder prune -f --keep-storage 5GB >/dev/null 2>&1 || true
+echo "Docker leftovers tidied (build cache kept to 5 GB): $($DOCKER system df --format '{{.Type}} {{.Size}}' 2>/dev/null | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 # The image detector (deploy/detector): say whether it came up. Uploads work
 # either way; pictures wait in its queue until it's running.
 for _ in $(seq 1 30); do
