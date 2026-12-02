@@ -236,8 +236,15 @@ function renderSafetyBadge() {
   if (open || urgent) btn.append(el("span", { class: `mention-badge rail-badge${urgent ? " urgent" : ""}` }, String(Math.max(open, urgent))));
 }
 
+// Who this person is for the safety console (owner, staff and their
+// permissions): the first look-up, so pages opened straight after sign-in
+// wait for it instead of drawing without their staff buttons.
+let safetyWhoReady = null;
+
 async function loadSafetySummary() {
-  const who = await api("GET", "/api/users/@me/site-owner").catch(() => null);
+  const whoP = api("GET", "/api/users/@me/site-owner").catch(() => null);
+  if (!safetyWhoReady) safetyWhoReady = whoP;
+  const who = await whoP;
   const owner = !!who?.site_owner;
   state.safety.owner = owner;
   // Site staff (staff.js draws their pages): tier, permissions, active.
@@ -457,6 +464,9 @@ async function openSafetyConsole(tab = "open", reportId = null, openPerson = nul
   const open = document.querySelector("dialog.user-settings.safety-console[open]");
   if (open && open._draw) { open._draw(key, { reportId, openPerson, ...extra }); return open; }
   document.querySelectorAll("dialog.settings").forEach((d) => d.close());
+  // Staff buttons depend on permissions loaded just after sign-in.
+  if (!safetyWhoReady) loadSafetySummary();
+  await safetyWhoReady;
   return openUserSettings(key, { reportId, openPerson, ...extra });
 }
 
