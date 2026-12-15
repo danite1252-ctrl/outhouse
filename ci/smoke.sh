@@ -2,8 +2,10 @@
 # Starts the real server against Postgres and walks through the main API
 # flows, so SQL and routing mistakes fail CI instead of failing in front of
 # people. Add a section here for each new feature.
-set -euo pipefail
-trap 'echo "Smoke test failed at line $LINENO"' ERR
+set -Eeuo pipefail
+# -E: also report failures inside helpers (call, fail_call, upload...), which
+# otherwise end the test with no message at all.
+trap 'echo "Smoke test failed at line $LINENO: $BASH_COMMAND"' ERR
 
 BASE=http://127.0.0.1:8080
 LOG=/tmp/outhouse-server.log
