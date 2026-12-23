@@ -6,6 +6,24 @@ set -Eeuo pipefail
 # -E: also report failures inside helpers (call, fail_call, upload...), which
 # otherwise end the test with no message at all.
 trap 'echo "Smoke test failed at line $LINENO: $BASH_COMMAND"' ERR
+# If the test ever stops without saying why, the EXIT handler below prints
+# the last commands traced (sections that have failed silently before turn
+# tracing on with trace_on/trace_off).
+SMOKE_TRACE=/tmp/smoke-trace.log
+: >"$SMOKE_TRACE"
+exec {SMOKE_TRACE_FD}>>"$SMOKE_TRACE"
+BASH_XTRACEFD=$SMOKE_TRACE_FD
+trace_on() { set -x; }
+trace_off() { { set +x; } 2>/dev/null; }
+on_exit() {
+  local st=$?
+  trace_off
+  if [ "$st" -ne 0 ]; then
+    echo "Smoke test stopped with exit status $st."
+    if [ -s "$SMOKE_TRACE" ]; then echo "Last traced commands:"; tail -n 30 "$SMOKE_TRACE" | cut -c1-300; fi
+  fi
+  kill ${SERVER:-} ${BOT_PID:-} ${MOCK_PID:-} ${LK_PID:-} ${PUSH_PID:-} ${SMTP_PID:-} ${MEDIA_PID:-} ${DETECTOR_PID:-} 2>/dev/null || true
+}
 
 BASE=http://127.0.0.1:8080
 LOG=/tmp/outhouse-server.log
@@ -93,7 +111,7 @@ rm -rf "$MEDIA_PROXY_CACHE_DIR"
 rm -f /tmp/gw-*.jsonl
 ./target/debug/outhouse-server >"$LOG" 2>&1 &
 SERVER=$!
-trap 'kill $SERVER $MOCK_PID $LK_PID $PUSH_PID $SMTP_PID $MEDIA_PID $DETECTOR_PID 2>/dev/null || true' EXIT
+trap on_exit EXIT
 
 for i in $(seq 1 60); do
   curl -fsS "$BASE/api/health" >/dev/null 2>&1 && break
@@ -311,7 +329,7 @@ call GET /api/users/@me | jq -e '.bot == true' >/dev/null
 TOKEN=$TOKEN_A
 OUTHOUSE_URL=$BASE OUTHOUSE_BOT_TOKEN=$BOT_TOKEN node web/bots/dice-bot.mjs >/tmp/bot.log 2>&1 &
 BOT_PID=$!
-trap 'kill $SERVER $BOT_PID $MOCK_PID $LK_PID $PUSH_PID $SMTP_PID $DETECTOR_PID 2>/dev/null || true' EXIT
+trap on_exit EXIT
 for i in $(seq 1 20); do
   call GET "/api/guilds/$GUILD/commands" | jq -e 'length == 3' >/dev/null 2>&1 && break
   sleep 1
@@ -1707,6 +1725,7 @@ call POST "/api/sounds/$SND/play" >/dev/null
 call POST /api/voice/leave >/dev/null
 
 step "built-in soundboard classics"
+trace_on   # this section stopped silently twice in December; trace it
 TOKEN=$TOKEN_A
 call GET /api/builtin-sounds | jq -e '[.[].id] == ["builtin:flush","builtin:strain","builtin:plop","builtin:door","builtin:fly"]' >/dev/null
 # Every outhouse has them (new ones too), listed first.
@@ -1798,6 +1817,7 @@ curl -sS -o /dev/null -w "%{http_code}" "$BASE$ENT" | grep -q 404
 call DELETE /api/users/@me/entrance-sound >/dev/null
 call GET /api/users/@me/entrance-sound | jq -e '. == null' >/dev/null
 
+trace_off
 step "audit log"
 TOKEN=$TOKEN_A
 AUD=$(call GET "/api/guilds/$GUILD/audit-log?limit=100")
